@@ -1,0 +1,273 @@
+import { apiClient } from '../client';
+import {
+  FlowCareApiService,
+  RegisterVisitPayload,
+  RegisterVisitResponse,
+  PatientPortalData,
+  CompleteConsultationPayload,
+} from '../contracts';
+import {
+  User,
+  Department,
+  QueueEntry,
+  Doctor,
+  DepartmentMetrics,
+  CongestionAlert,
+  ServiceCounter,
+  Staff,
+  SimulationInput,
+  SimulationResult,
+  Recommendation,
+  HospitalKPIs,
+} from '../../types';
+
+export class RealFlowCareApi implements FlowCareApiService {
+  async login(credentials: { username: string; password: string }): Promise<{ token: string; user: User }> {
+    const res = await apiClient.post('/auth/login/', credentials);
+    if (res.data.token) {
+      localStorage.setItem('flowcare_auth_token', res.data.token);
+    }
+    return res.data;
+  }
+
+  async getCurrentUser(): Promise<User> {
+    const res = await apiClient.get('/auth/me/');
+    return res.data;
+  }
+
+  async registerVisit(payload: RegisterVisitPayload): Promise<RegisterVisitResponse> {
+    const res = await apiClient.post('/visits/register/', payload);
+    return res.data;
+  }
+
+  async getPatientPortalData(accessToken: string): Promise<PatientPortalData> {
+    const res = await apiClient.get(`/patient/portal/${accessToken}/`);
+    return res.data;
+  }
+
+  async getDepartments(): Promise<Department[]> {
+    const res = await apiClient.get('/departments/');
+    return res.data;
+  }
+
+  async getDepartmentQueue(departmentId: string): Promise<{ departmentId: string; queue: QueueEntry[] }> {
+    const res = await apiClient.get(`/departments/${departmentId}/queue/`);
+    return res.data;
+  }
+
+  async getDoctors(departmentId?: string): Promise<Doctor[]> {
+    const res = await apiClient.get('/doctors/', { params: { department_id: departmentId } });
+    return res.data;
+  }
+
+  async callPatient(queueId: string): Promise<QueueEntry> {
+    const res = await apiClient.post(`/queues/${queueId}/call/`);
+    return res.data;
+  }
+
+  async startService(queueId: string): Promise<QueueEntry> {
+    const res = await apiClient.post(`/queues/${queueId}/start/`);
+    return res.data;
+  }
+
+  async completeConsultation(payload: CompleteConsultationPayload): Promise<{ success: boolean; nextToken?: string }> {
+    const res = await apiClient.post(`/doctor/consultations/${payload.visitId}/complete/`, payload);
+    return res.data;
+  }
+
+  async laboratoryCheckIn(visitId: string): Promise<QueueEntry> {
+    const res = await apiClient.post('/laboratory/check-in/', { visit_id: visitId });
+    return res.data;
+  }
+
+  async markSampleCollected(visitId: string): Promise<{ success: boolean; status: string }> {
+    const res = await apiClient.post(`/diagnostics/${visitId}/sample-collected/`);
+    return res.data;
+  }
+
+  async markResultsReady(visitId: string): Promise<{ success: boolean; status: string }> {
+    const res = await apiClient.post(`/diagnostics/${visitId}/results-ready/`);
+    return res.data;
+  }
+
+  async pharmacyDispense(visitId: string, completeVisit?: boolean): Promise<{ success: boolean; visitCompleted: boolean }> {
+    const res = await apiClient.post(`/pharmacy/dispense/${visitId}/`, { mark_visit_completed: completeVisit });
+    return res.data;
+  }
+
+  async getHospitalKPIs(): Promise<HospitalKPIs> {
+    const res = await apiClient.get('/admin/dashboard/');
+    return res.data;
+  }
+
+  async getDepartmentMetrics(departmentId?: string): Promise<DepartmentMetrics[]> {
+    const res = await apiClient.get('/admin/department-metrics/', { params: { department_id: departmentId } });
+    return res.data;
+  }
+
+  async getCongestionAlerts(): Promise<CongestionAlert[]> {
+    const res = await apiClient.get('/admin/alerts/');
+    return res.data;
+  }
+
+  async getServiceCounters(departmentId?: string): Promise<ServiceCounter[]> {
+    const res = await apiClient.get('/admin/counters/', { params: { department_id: departmentId } });
+    return res.data;
+  }
+
+  async getStaffResources(departmentId?: string): Promise<Staff[]> {
+    const res = await apiClient.get('/admin/staff/', { params: { department_id: departmentId } });
+    return res.data;
+  }
+
+  async runSimulation(input: SimulationInput): Promise<SimulationResult> {
+    const res = await apiClient.post('/simulations/run/', input);
+    return res.data;
+  }
+
+  async getRecommendations(): Promise<Recommendation[]> {
+    const res = await apiClient.get('/admin/recommendations/');
+    return res.data;
+  }
+
+  async approveRecommendation(recommendationId: string): Promise<{ success: boolean; message: string; updatedWaitMinutes: number }> {
+    const res = await apiClient.post(`/admin/recommendations/${recommendationId}/approve/`);
+    return res.data;
+  }
+
+  async rejectRecommendation(recommendationId: string, reason?: string): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post(`/admin/recommendations/${recommendationId}/reject/`, { reason });
+    return res.data;
+  }
+
+  // Inclusive Patient Assistance & Public Queue Display
+  async recallPatient(queueId: string): Promise<{ success: boolean; callEventId: string; token: string; destination: string; isRecall: boolean }> {
+    const res = await apiClient.post(`/queues/${queueId}/recall/`);
+    return res.data;
+  }
+
+  async getPublicQueueDisplay(department?: string): Promise<any> {
+    const res = await apiClient.get('/display/queue/', { params: { department } });
+    return res.data;
+  }
+
+  async getPublicAnnouncements(): Promise<any[]> {
+    const res = await apiClient.get('/display/announcements/');
+    return res.data;
+  }
+
+  async updatePatientPreferences(accessToken: string, prefs: { preferredLanguage?: string; navigationAssistanceRequested?: boolean; assistancePreference?: string; hasSmartphone?: boolean }): Promise<any> {
+    const res = await apiClient.post(`/patient/preferences/${accessToken}/`, prefs);
+    return res.data;
+  }
+
+  async getAssistedPatientsRoster(): Promise<any[]> {
+    const res = await apiClient.get('/reception/assistance/');
+    return res.data;
+  }
+
+  async updateAssistedPatientStatus(patientId: string, status: string, escortName?: string): Promise<any> {
+    const res = await apiClient.post(`/reception/assistance/${patientId}/update/`, { status, escortName });
+    return res.data;
+  }
+
+  // Doctor Roster & Workstation
+  async getDoctorRoster(): Promise<any[]> {
+    const res = await apiClient.get('/doctors/roster/');
+    return res.data;
+  }
+
+  async updateDoctorStatus(doctorId: string, dutyStatus: string): Promise<any> {
+    const res = await apiClient.post(`/doctors/${doctorId}/status/`, { dutyStatus });
+    return res.data;
+  }
+
+  async getDoctorQueue(doctorId: string): Promise<any> {
+    const res = await apiClient.get(`/doctors/${doctorId}/queue/`);
+    return res.data;
+  }
+
+  async referSpecialist(payload: { visitId: string; targetDoctorId: string; referralNotes: string; priority?: string }): Promise<any> {
+    const res = await apiClient.post('/doctor/refer-specialist/', payload);
+    return res.data;
+  }
+
+  // Queue Actions: No-Show & Defer
+  async noShowPatient(queueId: string, userName?: string): Promise<any> {
+    const res = await apiClient.post(`/queues/${queueId}/no-show/`, { userName });
+    return res.data;
+  }
+
+  async deferPatient(queueId: string, positions?: number, userName?: string): Promise<any> {
+    const res = await apiClient.post(`/queues/${queueId}/defer/`, { positions: positions || 3, userName });
+    return res.data;
+  }
+
+  // Returning Patients
+  async searchPatients(query?: string): Promise<any[]> {
+    const res = await apiClient.get('/patients/search/', { params: { query } });
+    return res.data;
+  }
+
+  async getPatientHistory(patientId: string): Promise<any> {
+    const res = await apiClient.get(`/patients/${patientId}/history/`);
+    return res.data;
+  }
+
+  // Proactive Congestion Forecasting
+  async getCongestionForecast(): Promise<any> {
+    const res = await apiClient.get('/admin/congestion-forecast/');
+    return res.data;
+  }
+
+  // Appointments
+  async getAvailableAppointmentSlots(doctorId?: string, date?: string): Promise<any> {
+    const res = await apiClient.get('/appointments/available-slots/', { params: { doctorId, date } });
+    return res.data;
+  }
+
+  async bookAppointment(payload: any): Promise<any> {
+    const res = await apiClient.post('/appointments/book/', payload);
+    return res.data;
+  }
+
+  async checkInAppointment(bookingRef: string): Promise<any> {
+    const res = await apiClient.post(`/appointments/check-in/${bookingRef}/`);
+    return res.data;
+  }
+
+  async getAppointments(): Promise<any[]> {
+    const res = await apiClient.get('/appointments/');
+    return res.data;
+  }
+
+  // Audit Logs
+  async getAuditLogs(eventType?: string): Promise<any[]> {
+    const res = await apiClient.get('/admin/audit-logs/', { params: { eventType } });
+    return res.data;
+  }
+
+  // Feedback & Analytics
+  async submitPatientFeedback(payload: any): Promise<any> {
+    const res = await apiClient.post('/patient/feedback/', payload);
+    return res.data;
+  }
+
+  async getFeedbackAnalytics(): Promise<any> {
+    const res = await apiClient.get('/admin/feedback-analytics/');
+    return res.data;
+  }
+
+  // Caregiver Access
+  async addCaregiver(visitId: string, payload: { caregiverName: string; caregiverPhone: string; relationship: string }): Promise<any> {
+    const res = await apiClient.post(`/visits/${visitId}/caregivers/`, payload);
+    return res.data;
+  }
+
+  async getCaregiverPortalData(accessToken: string): Promise<any> {
+    const res = await apiClient.get(`/caregiver/portal/${accessToken}/`);
+    return res.data;
+  }
+}
+
+export const realApi = new RealFlowCareApi();

@@ -1,0 +1,260 @@
+from django.db import models
+import uuid
+
+class Department(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # e.g. DEP-REG, DEP-GM, DEP-LAB, DEP-PHARM
+    name = models.CharField(max_length=128)
+    code = models.CharField(max_length=16) # e.g. REG, GM, LAB, PHARM
+    floor = models.CharField(max_length=64)
+    location = models.CharField(max_length=128)
+    total_counters = models.IntegerField(default=3)
+    active_counters = models.IntegerField(default=1)
+    estimated_wait_minutes = models.IntegerField(default=15)
+    congestion_level = models.CharField(max_length=32, default='NORMAL') # NORMAL, BUSY, CRITICAL, UNAVAILABLE
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+class Doctor(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # DOC-001
+    name = models.CharField(max_length=128)
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='doctors')
+    room_number = models.CharField(max_length=64)
+    specialization = models.CharField(max_length=128)
+    is_available = models.BooleanField(default=True)
+    duty_status = models.CharField(max_length=32, default='AVAILABLE') # AVAILABLE, IN_CONSULTATION, ON_BREAK, OFF_DUTY, ON_LEAVE
+    shift_name = models.CharField(max_length=64, default='Morning (08:00 - 14:00)')
+    shift_start = models.CharField(max_length=16, default='08:00')
+    shift_end = models.CharField(max_length=16, default='14:00')
+    max_daily_patients = models.IntegerField(default=35)
+    qualifications_summary = models.CharField(max_length=256, default='MBBS, MD')
+    active_consultations_count = models.IntegerField(default=0)
+
+    def __str__(self):
+        return f"{self.name} - {self.specialization} ({self.duty_status})"
+
+class DoctorSchedule(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    doctor = models.ForeignKey(Doctor, on_delete=models.CASCADE, related_name='schedules')
+    day_of_week = models.CharField(max_length=32) # Monday, Tuesday, Wednesday...
+    shift_name = models.CharField(max_length=64, default='Morning Shift')
+    shift_start = models.CharField(max_length=16, default='08:00')
+    shift_end = models.CharField(max_length=16, default='14:00')
+    room_number = models.CharField(max_length=64)
+    is_active = models.BooleanField(default=True)
+
+    def __str__(self):
+        return f"{self.doctor.name} - {self.day_of_week} ({self.shift_name})"
+
+class ServiceCounter(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # LAB-C01
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='counters')
+    counter_name = models.CharField(max_length=128)
+    service_type = models.CharField(max_length=128)
+    is_active = models.BooleanField(default=False)
+    is_occupied = models.BooleanField(default=False)
+    has_equipment = models.BooleanField(default=True)
+    assigned_staff_name = models.CharField(max_length=128, blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.id} - {self.counter_name}"
+
+class Staff(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # STF-011
+    name = models.CharField(max_length=128)
+    role = models.CharField(max_length=64) # RECEPTIONIST, DOCTOR, LAB_STAFF, PHARMACY_STAFF, ADMINISTRATOR
+    department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True)
+    qualifications = models.JSONField(default=list)
+    is_available = models.BooleanField(default=True)
+    current_assignment = models.CharField(max_length=128, blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.role})"
+
+class Patient(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # PT-1001
+    full_name = models.CharField(max_length=128)
+    age = models.IntegerField()
+    gender = models.CharField(max_length=16) # MALE, FEMALE, OTHER
+    contact_phone = models.CharField(max_length=32, blank=True, null=True)
+    registered_at = models.DateTimeField(auto_now_add=True)
+    preferred_language = models.CharField(max_length=16, default='en') # en, hi, pa, mr
+    navigation_assistance_requested = models.BooleanField(default=False)
+    assistance_preference = models.CharField(max_length=64, default='NONE') # NONE, VOICE, PHYSICAL_TOKEN, STAFF_ESCORT, LARGE_TEXT, NO_SMARTPHONE
+    has_smartphone = models.BooleanField(default=True)
+    assistance_status = models.CharField(max_length=32, default='NONE') # NONE, PENDING, IN_PROGRESS, COMPLETED
+    assigned_escort_name = models.CharField(max_length=128, blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.id}: {self.full_name}"
+
+class Visit(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # VIS-2026-0001
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE, related_name='visits')
+    visit_reason = models.TextField()
+    visit_type = models.CharField(max_length=32, default='OPD') # OPD, EMERGENCY, FOLLOW_UP
+    current_department = models.ForeignKey(Department, on_delete=models.CASCADE)
+    assigned_doctor = models.ForeignKey(Doctor, on_delete=models.SET_NULL, null=True, blank=True)
+    status = models.CharField(max_length=32, default='WAITING') # REGISTERED, ACTIVE, WAITING, COMPLETED, CANCELLED
+    access_token = models.CharField(max_length=64, unique=True, default=uuid.uuid4)
+    is_emergency = models.BooleanField(default=False)
+    priority = models.CharField(max_length=16, default='NORMAL') # NORMAL, URGENT, EMERGENCY
+    referral_doctor_id = models.CharField(max_length=32, blank=True, null=True)
+    referral_notes = models.TextField(blank=True, null=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.id} ({self.patient.full_name})"
+
+class JourneyStage(models.Model):
+    id = models.CharField(max_length=32, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='journey_stages')
+    stage_name = models.CharField(max_length=128)
+    department = models.ForeignKey(Department, on_delete=models.CASCADE)
+    room_or_counter = models.CharField(max_length=64, blank=True, null=True)
+    token = models.CharField(max_length=32, blank=True, null=True)
+    status = models.CharField(max_length=32, default='PENDING') # PENDING, WAITING, IN_PROGRESS, COMPLETED, SKIPPED
+    estimated_wait_minutes = models.IntegerField(default=0)
+    instructions = models.TextField(blank=True, null=True)
+    completed_at = models.CharField(max_length=64, blank=True, null=True)
+    order = models.IntegerField(default=0)
+
+    class Meta:
+        ordering = ['order']
+
+class QueueEntry(models.Model):
+    id = models.CharField(max_length=32, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='queue_entries')
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE)
+    token = models.CharField(max_length=32) # GM-024, LAB-031
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='queue_entries')
+    service_counter = models.ForeignKey(ServiceCounter, on_delete=models.SET_NULL, null=True, blank=True)
+    assigned_doctor = models.ForeignKey(Doctor, on_delete=models.SET_NULL, null=True, blank=True)
+    status = models.CharField(max_length=32, default='WAITING') # REFERRED, WAITING, CALLED, IN_SERVICE, COMPLETED, CANCELLED, NO_SHOW, DEFERRED
+    priority = models.CharField(max_length=16, default='NORMAL') # NORMAL, URGENT, EMERGENCY
+    position = models.IntegerField(default=1)
+    patients_ahead = models.IntegerField(default=0)
+    estimated_wait_minutes = models.IntegerField(default=20)
+    waiting_duration_minutes = models.IntegerField(default=5)
+    arrived_at = models.DateTimeField(auto_now_add=True)
+    consultation_round = models.IntegerField(default=1)
+    requested_service = models.CharField(max_length=256, blank=True, null=True)
+    called_at = models.DateTimeField(null=True, blank=True)
+    call_event_id = models.CharField(max_length=64, blank=True, null=True)
+    assigned_room_or_counter = models.CharField(max_length=64, blank=True, null=True)
+    is_no_show = models.BooleanField(default=False)
+    is_deferred = models.BooleanField(default=False)
+    deferred_count = models.IntegerField(default=0)
+    recall_count = models.IntegerField(default=0)
+
+class PublicCallAnnouncement(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    queue_entry = models.ForeignKey(QueueEntry, on_delete=models.CASCADE, related_name='call_announcements')
+    token = models.CharField(max_length=32)
+    department_name = models.CharField(max_length=128)
+    department_code = models.CharField(max_length=16)
+    destination = models.CharField(max_length=128) # e.g. "Room 104" or "Counter 1"
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_recall = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.token} -> {self.destination} ({self.id})"
+
+class Recommendation(models.Model):
+    id = models.CharField(max_length=32, primary_key=True) # REC-001
+    department = models.ForeignKey(Department, on_delete=models.CASCADE)
+    congestion_reason = models.TextField()
+    current_active_counters = models.IntegerField(default=1)
+    recommended_active_counters = models.IntegerField(default=3)
+    additional_staff_required = models.IntegerField(default=2)
+    available_qualified_staff = models.IntegerField(default=2)
+    equipment_ready = models.BooleanField(default=True)
+    estimated_queue_reduction_percent = models.FloatField(default=66.7)
+    status = models.CharField(max_length=32, default='PENDING') # PENDING, APPROVED, REJECTED, EXPIRED
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.CharField(max_length=128, blank=True, null=True)
+    review_notes = models.TextField(blank=True, null=True)
+
+class Notification(models.Model):
+    id = models.CharField(max_length=32, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='notifications')
+    title = models.CharField(max_length=128)
+    message = models.TextField()
+    notification_type = models.CharField(max_length=32, default='INFO') # INFO, WARNING, CRITICAL, SUCCESS
+    timestamp = models.CharField(max_length=64)
+    read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class Appointment(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4) # APT-2026-0001
+    booking_reference = models.CharField(max_length=64, unique=True)
+    patient_name = models.CharField(max_length=128)
+    patient_phone = models.CharField(max_length=32)
+    patient_age = models.IntegerField(default=30)
+    patient_gender = models.CharField(max_length=16, default='MALE')
+    preferred_language = models.CharField(max_length=16, default='en')
+    department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='appointments')
+    doctor = models.ForeignKey(Doctor, on_delete=models.SET_NULL, null=True, blank=True, related_name='appointments')
+    appointment_date = models.CharField(max_length=32) # YYYY-MM-DD
+    time_slot = models.CharField(max_length=32) # e.g. "10:30 AM"
+    symptoms = models.TextField(blank=True, null=True)
+    priority = models.CharField(max_length=16, default='ROUTINE') # ROUTINE, URGENT, EMERGENCY
+    status = models.CharField(max_length=32, default='BOOKED') # BOOKED, CHECKED_IN, CANCELLED, NO_SHOW
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.booking_reference} - {self.patient_name} ({self.appointment_date} {self.time_slot})"
+
+class AuditLog(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    event_type = models.CharField(max_length=64) # REGISTRATION, DOCTOR_CALL, CONSULTATION_COMPLETE, LAB_REFERRAL, EMERGENCY_OVERRIDE, DUTY_STATUS_CHANGE, NO_SHOW, APPOINTMENT_BOOKED
+    user_name = models.CharField(max_length=128, default='Hospital Staff')
+    user_role = models.CharField(max_length=64, default='SYSTEM')
+    department_code = models.CharField(max_length=32, default='GEN')
+    patient_id = models.CharField(max_length=64, blank=True, null=True)
+    token = models.CharField(max_length=32, blank=True, null=True)
+    details = models.TextField(blank=True, null=True)
+    ip_address = models.CharField(max_length=64, default='127.0.0.1')
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"[{self.event_type}] {self.user_name} ({self.timestamp})"
+
+class PatientFeedback(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='feedbacks', null=True, blank=True)
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE, null=True, blank=True)
+    token = models.CharField(max_length=32, blank=True, null=True)
+    overall_rating = models.IntegerField(default=5) # 1-5
+    wait_time_rating = models.IntegerField(default=5)
+    staff_courtesy_rating = models.IntegerField(default=5)
+    cleanliness_rating = models.IntegerField(default=5)
+    audio_nav_rating = models.IntegerField(default=5)
+    would_recommend = models.BooleanField(default=True)
+    comments = models.TextField(blank=True, null=True)
+    language = models.CharField(max_length=16, default='en')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Feedback: {self.overall_rating} Stars ({self.token or 'General'})"
+
+class CaregiverAccess(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='caregivers')
+    caregiver_name = models.CharField(max_length=128)
+    caregiver_phone = models.CharField(max_length=32)
+    relationship = models.CharField(max_length=64, default='FAMILY') # FAMILY, GUARDIAN, ATTENDANT, FRIEND
+    access_token = models.CharField(max_length=64, unique=True, default=uuid.uuid4)
+    is_active = models.BooleanField(default=True)
+    notifications_enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.caregiver_name} ({self.relationship}) -> {self.visit.id}"
