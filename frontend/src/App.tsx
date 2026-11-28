@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 import { StaffLayout } from './layouts/StaffLayout';
 import { PatientLayout } from './layouts/PatientLayout';
@@ -46,11 +47,12 @@ const queryClient = new QueryClient({
 
 export const App: React.FC = () => {
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <BrowserRouter>
-          <Suspense fallback={<RouteLoadingFallback />}>
-            <Routes>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <BrowserRouter>
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <Routes>
               {/* Public & Landing */}
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
@@ -126,6 +128,7 @@ export const App: React.FC = () => {
         </BrowserRouter>
       </AuthProvider>
     </QueryClientProvider>
+  </ErrorBoundary>
   );
 };
 

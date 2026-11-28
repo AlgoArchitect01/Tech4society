@@ -22,7 +22,11 @@ export const ResourcesPage: React.FC = () => {
   const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isDefaultSet, setIsDefaultSet] = useState<boolean>(() => {
-    return localStorage.getItem('flowcare_default_baseline_set') === 'true';
+    try {
+      return localStorage.getItem('flowcare_default_baseline_set') === 'true';
+    } catch {
+      return false;
+    }
   });
 
   const { data: counters = [], isLoading: countersLoading } = useQuery({

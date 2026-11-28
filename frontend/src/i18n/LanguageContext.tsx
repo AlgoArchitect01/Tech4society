@@ -54,16 +54,28 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode; defaultLang
   defaultLang = 'en',
 }) => {
   const [language, setLanguageState] = useState<SupportedLanguage>(() => {
-    const saved = localStorage.getItem('flowcare_patient_lang') as SupportedLanguage;
-    return saved && translations[saved] ? saved : defaultLang;
+    try {
+      const saved = localStorage.getItem('flowcare_patient_lang') as SupportedLanguage;
+      return saved && translations[saved] ? saved : defaultLang;
+    } catch {
+      return defaultLang;
+    }
   });
 
   const [isEasyMode, setIsEasyMode] = useState<boolean>(() => {
-    return localStorage.getItem('flowcare_easy_mode') === 'true';
+    try {
+      return localStorage.getItem('flowcare_easy_mode') === 'true';
+    } catch {
+      return false;
+    }
   });
 
   const [isLargeText, setIsLargeText] = useState<boolean>(() => {
-    return localStorage.getItem('flowcare_large_text') === 'true';
+    try {
+      return localStorage.getItem('flowcare_large_text') === 'true';
+    } catch {
+      return false;
+    }
   });
 
   const setLanguage = (lang: SupportedLanguage) => {

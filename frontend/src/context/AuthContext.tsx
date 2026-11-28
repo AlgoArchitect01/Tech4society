@@ -21,10 +21,25 @@ const defaultUser: User = {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('flowcare_auth_token') || 'demo-auth-token');
+  const [token, setToken] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('flowcare_auth_token') || 'demo-auth-token';
+    } catch {
+      return 'demo-auth-token';
+    }
+  });
+
   const [user, setUser] = useState<User | null>(() => {
-    const saved = localStorage.getItem('flowcare_auth_user');
-    return saved ? JSON.parse(saved) : defaultUser;
+    try {
+      const saved = localStorage.getItem('flowcare_auth_user');
+      if (!saved || saved === 'undefined' || saved === 'null') {
+        return defaultUser;
+      }
+      return JSON.parse(saved);
+    } catch (e) {
+      console.warn('Recovered from corrupted auth state in localStorage:', e);
+      return defaultUser;
+    }
   });
 
   useEffect(() => {
