@@ -2,7 +2,16 @@
 # Exit immediately on failure
 set -o errexit
 
-echo "==> Installing Python dependencies..."
+# Navigate to backend directory regardless of where Render invokes this script
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+echo "==> Current working directory: $(pwd)"
+
+echo "==> Upgrading pip..."
+python -m pip install --upgrade pip
+
+echo "==> Installing Python dependencies from requirements.txt..."
 pip install -r requirements.txt
 
 echo "==> Collecting static assets for WhiteNoise..."
