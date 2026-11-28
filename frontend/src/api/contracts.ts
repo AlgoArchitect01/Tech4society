@@ -109,10 +109,15 @@ export interface PatientPortalData {
 export interface CompleteConsultationPayload {
   visitId: string;
   clinicalNotes: string;
+  nextAction?: 'LAB' | 'SPECIALIST' | 'PHARMACY' | 'FOLLOW_UP' | 'DISCHARGE';
   referralDepartmentId?: string;
   requestedService?: string;
-  requiresFollowUp: boolean;
+  requiresFollowUp?: boolean;
   followUpDoctorId?: string;
+  targetDoctorId?: string;
+  referralNotes?: string;
+  prescription?: string;
+  priority?: string;
 }
 
 export interface FlowCareApiService {
@@ -150,6 +155,8 @@ export interface FlowCareApiService {
   toggleCounter(counterId: string, isActive: boolean, setAsDefault?: boolean): Promise<{ success: boolean; message: string; activeCounters?: number }>;
   setDefaultCounterConfig(departmentId?: string): Promise<{ success: boolean; message: string }>;
   getStaffResources(departmentId?: string): Promise<Staff[]>;
+  getAdminDoctors(): Promise<any[]>;
+  updateAdminDoctor(payload: any): Promise<any>;
   runSimulation(input: SimulationInput): Promise<SimulationResult>;
   getRecommendations(): Promise<Recommendation[]>;
   approveRecommendation(recommendationId: string): Promise<{ success: boolean; message: string; updatedWaitMinutes: number }>;

@@ -13,8 +13,16 @@ export interface User {
   name: string;
   email: string;
   role: UserRole;
+  doctorId?: string;
   departmentId?: string;
   departmentName?: string;
+  specialization?: string;
+  roomNumber?: string;
+  dutyStatus?: string;
+  floor?: string;
+  shiftName?: string;
+  shiftStart?: string;
+  shiftEnd?: string;
   avatarUrl?: string;
 }
 

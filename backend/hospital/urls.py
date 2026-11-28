@@ -46,6 +46,7 @@ urlpatterns = [
     path('admin/alerts/', views.admin_alerts),
     path('admin/counters/', views.admin_counters),
     path('admin/staff/', views.admin_staff),
+    path('admin/doctors/', views.admin_doctors),
     path('simulations/run/', views.run_simulation_api),
     path('admin/recommendations/', views.list_recommendations),
     path('admin/recommendations/<str:rec_id>/approve/', views.approve_recommendation),

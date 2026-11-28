@@ -381,3 +381,221 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertEqual(eval_result['baseline']['queue_clearance_minutes'], 300)
         self.assertEqual(eval_result['proposed_scenarios'][0]['queue_clearance_minutes'], 150)
         self.assertEqual(eval_result['proposed_scenarios'][1]['queue_clearance_minutes'], 100)
+
+    def test_individual_doctor_authentication_and_profile_resolution(self):
+        """Verify each doctor authenticates with an individual account and receives their specific profile."""
+        from django.contrib.auth.models import User
+        
+        # Provision individual user accounts for Doctor A and Doctor B
+        user_mehta, _ = User.objects.get_or_create(username='dr.mehta', defaults={'email': 'dr.mehta@flowcare.hospital'})
+        user_mehta.set_password('Doctor@123')
+        user_mehta.save()
+        self.doc_gm.user = user_mehta
+        self.doc_gm.save()
+
+        user_iyer, _ = User.objects.get_or_create(username='dr.iyer', defaults={'email': 'dr.iyer@flowcare.hospital'})
+        user_iyer.set_password('Doctor@123')
+        user_iyer.save()
+        self.doc_card.user = user_iyer
+        self.doc_card.save()
+
+        # Login Doctor A
+        res_a = self.client.post('/api/v1/auth/login/', {'username': 'dr.mehta', 'password': 'Doctor@123'}, format='json')
+        self.assertEqual(res_a.status_code, status.HTTP_200_OK)
+        user_a = res_a.json()['user']
+        self.assertEqual(user_a['doctorId'], 'DOC-001')
+        self.assertEqual(user_a['name'], 'Dr. Ramesh Mehta')
+        self.assertEqual(user_a['role'], 'DOCTOR')
+        self.assertEqual(user_a['departmentId'], 'DEP-GM')
+        self.assertEqual(user_a['roomNumber'], 'Room 103')
+
+        # Login Doctor B
+        res_b = self.client.post('/api/v1/auth/login/', {'username': 'dr.iyer', 'password': 'Doctor@123'}, format='json')
+        self.assertEqual(res_b.status_code, status.HTTP_200_OK)
+        user_b = res_b.json()['user']
+        self.assertEqual(user_b['doctorId'], 'DOC-002')
+        self.assertEqual(user_b['name'], 'Dr. Ananya Iyer')
+        self.assertEqual(user_b['role'], 'DOCTOR')
+        self.assertEqual(user_b['departmentId'], 'DEP-CARD')
+        self.assertEqual(user_b['roomNumber'], 'Room 201')
+
+    def test_multi_doctor_queue_isolation_and_live_assignment(self):
+        """Verify Reception patient assignment isolates queues across distinct doctors."""
+        # Register Patient 1 -> Doctor A (General Medicine)
+        reg1 = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Aarav Patel',
+            'age': 45,
+            'gender': 'MALE',
+            'visitReason': 'Acute persistent fever',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'NORMAL',
+            'isEmergency': False,
+            'preferredLanguage': 'en',
+            'hasSmartphone': True
+        }, format='json')
+        self.assertEqual(reg1.status_code, status.HTTP_201_CREATED)
+        token1 = reg1.json()['token']
+
+        # Register Patient 2 -> Doctor B (Cardiology)
+        reg2 = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Kavita Sen',
+            'age': 62,
+            'gender': 'FEMALE',
+            'visitReason': 'Exertional chest tightness',
+            'departmentId': 'DEP-CARD',
+            'assignedDoctorId': 'DOC-002',
+            'priority': 'URGENT',
+            'isEmergency': False,
+            'preferredLanguage': 'en',
+            'hasSmartphone': True
+        }, format='json')
+        self.assertEqual(reg2.status_code, status.HTTP_201_CREATED)
+        token2 = reg2.json()['token']
+
+        # Fetch Doctor A queue -> Must only see Aarav Patel (token1), NOT Kavita Sen (token2)
+        q_doc_a = self.client.get('/api/v1/doctors/DOC-001/queue/')
+        self.assertEqual(q_doc_a.status_code, status.HTTP_200_OK)
+        tokens_a = [p['token'] for p in q_doc_a.json()['waitingPatients']]
+        self.assertIn(token1, tokens_a)
+        self.assertNotIn(token2, tokens_a)
+
+        # Fetch Doctor B queue -> Must only see Kavita Sen (token2), NOT Aarav Patel (token1)
+        q_doc_b = self.client.get('/api/v1/doctors/DOC-002/queue/')
+        self.assertEqual(q_doc_b.status_code, status.HTTP_200_OK)
+        tokens_b = [p['token'] for p in q_doc_b.json()['waitingPatients']]
+        self.assertIn(token2, tokens_b)
+        self.assertNotIn(token1, tokens_b)
+
+    def test_consultation_lifecycle_state_machine_and_next_actions(self):
+        """Verify strict lifecycle: WAITING -> CALLED -> IN_SERVICE -> COMPLETED with Lab referral."""
+        # 1. Register patient
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Vikram Seth',
+            'age': 38,
+            'gender': 'MALE',
+            'visitReason': 'Suspected dengue fever',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'NORMAL'
+        }, format='json')
+        v_data = reg.json()
+        visit_id = v_data['visitId']
+        q_id = v_data['queueId']
+
+        # 2. Call patient (WAITING -> CALLED)
+        call_res = self.client.post(f'/api/v1/queues/{q_id}/call/')
+        self.assertEqual(call_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(call_res.json()['status'], 'CALLED')
+
+        # 3. Start consultation (CALLED -> IN_SERVICE)
+        start_res = self.client.post(f'/api/v1/queues/{q_id}/start/')
+        self.assertEqual(start_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(start_res.json()['status'], 'IN_SERVICE')
+        self.doc_gm.refresh_from_db()
+        self.assertEqual(self.doc_gm.duty_status, 'IN_CONSULTATION')
+
+        # 4. Complete consultation with Lab Referral
+        comp_res = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'LAB',
+            'clinicalNotes': 'Acute fever and myalgia. Platelet count check required.',
+            'requestedService': 'Complete Blood Count & Serology',
+            'requiresFollowUp': True
+        }, format='json')
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
+        c_data = comp_res.json()
+        self.assertTrue(c_data['success'])
+        self.assertIn('LAB', c_data['nextToken'])
+
+        # Doctor duty status restored to AVAILABLE
+        self.doc_gm.refresh_from_db()
+        self.assertEqual(self.doc_gm.duty_status, 'AVAILABLE')
+
+    def test_specialist_referral_transfer(self):
+        """Verify Doctor A completes consultation and transfers patient directly to Doctor B (Cardiologist)."""
+        # Register patient with Doctor A
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Anand Verma',
+            'age': 55,
+            'gender': 'MALE',
+            'visitReason': 'High BP and palpitations',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'URGENT'
+        }, format='json')
+        visit_id = reg.json()['visitId']
+        q_id = reg.json()['queueId']
+
+        # Start and Complete with Specialist Referral
+        self.client.post(f'/api/v1/queues/{q_id}/start/')
+        ref_res = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'SPECIALIST',
+            'targetDoctorId': 'DOC-002',
+            'referralNotes': 'Suspected arrhythmia and hypertensive crisis.',
+            'priority': 'URGENT'
+        }, format='json')
+        self.assertEqual(ref_res.status_code, status.HTTP_200_OK)
+        r_data = ref_res.json()
+        self.assertTrue(r_data['success'])
+        self.assertEqual(r_data['nextAction'], 'SPECIALIST')
+
+        # Verify receiving specialist's queue immediately receives patient
+        q_doc_b = self.client.get('/api/v1/doctors/DOC-002/queue/')
+        self.assertEqual(q_doc_b.status_code, status.HTTP_200_OK)
+        spec_waiting = q_doc_b.json()['waitingPatients']
+        referred_patient = next((p for p in spec_waiting if p['patientName'] == 'Anand Verma'), None)
+        self.assertIsNotNone(referred_patient)
+        self.assertEqual(referred_patient['assignedDoctorId'], 'DOC-002')
+
+    def test_laboratory_results_ready_returns_patient_to_follow_up_queue(self):
+        """Verify when Lab marks results ready, patient is automatically queued in referring doctor's follow-up queue."""
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Suman Rao',
+            'age': 40,
+            'gender': 'FEMALE',
+            'visitReason': 'Suspected anemia',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'NORMAL'
+        }, format='json')
+        visit_id = reg.json()['visitId']
+        q_id = reg.json()['queueId']
+
+        # Complete consultation with Lab referral
+        self.client.post(f'/api/v1/queues/{q_id}/start/')
+        self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'LAB',
+            'requestedService': 'CBC & Hemoglobin Profile',
+            'requiresFollowUp': True
+        }, format='json')
+
+        # Lab marks results ready
+        res_ready = self.client.post(f'/api/v1/diagnostics/{visit_id}/results-ready/')
+        self.assertEqual(res_ready.status_code, status.HTTP_200_OK)
+        r_data = res_ready.json()
+        self.assertTrue(r_data['success'])
+        self.assertEqual(r_data['status'], 'RESULTS_READY')
+        self.assertIn('FU-', r_data['followUpToken'])
+
+        # Verify patient is now in Doctor A's follow-up queue
+        q_doc_a = self.client.get('/api/v1/doctors/DOC-001/queue/')
+        self.assertEqual(q_doc_a.status_code, status.HTTP_200_OK)
+        follow_ups = q_doc_a.json()['followUpPatients']
+        fu_patient = next((p for p in follow_ups if p['patientName'] == 'Suman Rao'), None)
+        self.assertIsNotNone(fu_patient)
+        self.assertEqual(fu_patient['consultationRound'], 2)
+
+    def test_cross_doctor_access_authorization_boundary(self):
+        """Verify Doctor A cannot access Doctor B's private queue without administrator privileges."""
+        # Doctor A requests their own queue with Doctor A token -> HTTP 200 OK
+        res_own = self.client.get('/api/v1/doctors/DOC-001/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-doc-doc-001')
+        self.assertEqual(res_own.status_code, status.HTTP_200_OK)
+
+        # Doctor A attempts to inspect Doctor B's queue -> HTTP 403 FORBIDDEN
+        res_cross = self.client.get('/api/v1/doctors/DOC-002/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-doc-doc-001')
+        self.assertEqual(res_cross.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn('Unauthorized', res_cross.json()['error']['message'])
+
+        # Administrator can inspect any doctor queue for supervision -> HTTP 200 OK
+        res_admin = self.client.get('/api/v1/doctors/DOC-002/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-admin-1')
+        self.assertEqual(res_admin.status_code, status.HTTP_200_OK)

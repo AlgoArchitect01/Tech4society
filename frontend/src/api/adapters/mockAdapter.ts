@@ -876,6 +876,34 @@ class MockFlowCareApi implements FlowCareApiService {
     return [...this.staffResources];
   }
 
+  async getAdminDoctors(): Promise<any[]> {
+    const docs = await this.getDoctorRoster();
+    return docs.map((d: any) => ({
+      id: d.id,
+      name: d.name,
+      username: `dr.${d.id.toLowerCase().replace('-', '')}`,
+      email: `${d.id.toLowerCase()}@flowcare.hospital`,
+      hasAccount: true,
+      departmentId: d.departmentId,
+      departmentName: d.departmentName,
+      floor: d.floor,
+      roomNumber: d.roomNumber,
+      specialization: d.specialization,
+      isAvailable: d.isAvailable,
+      dutyStatus: d.dutyStatus,
+      shiftName: d.shiftName,
+      shiftStart: d.shiftStart,
+      shiftEnd: d.shiftEnd,
+      waitingPatientsCount: 2,
+      currentServingToken: null,
+      completedCount: 5,
+    }));
+  }
+
+  async updateAdminDoctor(_payload: any): Promise<any> {
+    return { success: true, message: 'Doctor updated' };
+  }
+
   async runSimulation(input: SimulationInput): Promise<SimulationResult> {
     // Deterministic mathematical modeling simulating backend SimPy discrete-event simulation
     const waiting = input.waitingPatients || 30;

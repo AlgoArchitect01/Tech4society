@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { MetricCard } from '../components/common/MetricCard';
 import { 
@@ -10,65 +11,168 @@ import {
   CheckCircle2, 
   ArrowRight, 
   FlaskConical, 
-  FileText,
-  AlertCircle,
-  PhoneCall,
-  UserX,
-  FastForward,
-  RotateCcw,
-  Sparkles,
-  Send,
-  Pill,
-  ShieldAlert,
-  ChevronDown,
-  Building2,
-  CalendarCheck
+  FileText, 
+  AlertCircle, 
+  PhoneCall, 
+  UserX, 
+  FastForward, 
+  RotateCcw, 
+  Sparkles, 
+  Send, 
+  Pill, 
+  ShieldAlert, 
+  ChevronDown, 
+  Building2, 
+  CalendarCheck,
+  Bell,
+  Check,
+  X,
+  User,
+  HeartPulse,
+  Layers,
+  Activity,
+  History,
+  CheckCircle,
+  ExternalLink
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export const DoctorPage: React.FC = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
-  // Active Doctor context (default Dr. Ramesh Mehta, switchable to test any specialist)
-  const [selectedDoctorId, setSelectedDoctorId] = useState('DOC-001');
+  // Enforce authenticated doctor profile
+  const isDoctorRole = user?.role === 'DOCTOR';
+  const initialDoctorId = user?.doctorId || (isDoctorRole ? 'DOC-001' : 'DOC-001');
+  const [selectedDoctorId, setSelectedDoctorId] = useState(initialDoctorId);
+
+  useEffect(() => {
+    if (user?.doctorId) {
+      setSelectedDoctorId(user.doctorId);
+    }
+  }, [user?.doctorId]);
+
+  // Operational state
+  const [activeQueueTab, setActiveQueueTab] = useState<'ALL' | 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'FOLLOW_UP' | 'COMPLETED'>('ALL');
+  const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [dutyStatus, setDutyStatus] = useState('AVAILABLE');
-  const [clinicalNotes, setClinicalNotes] = useState('Patient exhibits acute high-grade fever, chills and generalized myalgia. Suspect viral / dengue infection. Ordering complete blood count (CBC) & dengue serology.');
-  const [referralDept, setReferralDept] = useState('DEP-LAB');
-  const [requestedService, setRequestedService] = useState('Complete Blood Count & Serology');
-  const [requiresFollowUp, setRequiresFollowUp] = useState(true);
+  const [clinicalNotes, setClinicalNotes] = useState('');
+  const [diagnosis, setDiagnosis] = useState('');
   const [consultationSuccess, setConsultationSuccess] = useState<string | null>(null);
 
-  // Specialist Referral Modal State
-  const [showSpecialistModal, setShowSpecialistModal] = useState(false);
-  const [targetSpecialistId, setTargetSpecialistId] = useState('DOC-004');
-  const [referralReason, setReferralReason] = useState('Suspected cardiac involvement. Persistent palpitations and exertional dyspnea.');
-  const [referralUrgency, setReferralUrgency] = useState('URGENT');
+  // New assignment alert & audio chime tracking
+  const [newPatientAlert, setNewPatientAlert] = useState<{ token: string; name: string; priority: string; time: string } | null>(null);
+  const knownQueueIdsRef = useRef<Set<string>>(new Set());
+  const isInitialLoadRef = useRef(true);
 
-  // Fetch full doctor roster to allow doctor switching and specialist referral targets
+  // Complete Consultation Modal State
+  const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [nextActionType, setNextActionType] = useState<'LAB' | 'SPECIALIST' | 'PHARMACY' | 'FOLLOW_UP' | 'DISCHARGE'>('LAB');
+  const [labService, setLabService] = useState('Complete Blood Count (CBC) & Dengue Serology');
+  const [requiresLabFollowUp, setRequiresLabFollowUp] = useState(true);
+  const [targetSpecialistId, setTargetSpecialistId] = useState('DOC-002');
+  const [specialistUrgency, setSpecialistUrgency] = useState('URGENT');
+  const [specialistReason, setSpecialistReason] = useState('Suspected cardiovascular complication; urgent specialist evaluation required.');
+  const [prescriptionText, setPrescriptionText] = useState('Tab Paracetamol 650mg TDS x 3 days, Tab Cetirizine 10mg OD HS, ORS solution.');
+  const [showConfirmationSummary, setShowConfirmationSummary] = useState(false);
+
+  // Fetch full doctor roster (for specialist referrals or admin overview)
   const { data: doctorRoster = [] } = useQuery({
     queryKey: ['doctorRoster'],
     queryFn: () => api.getDoctorRoster(),
     refetchInterval: 5000,
   });
 
-  const currentDoctor = doctorRoster.find((d: any) => d.id === selectedDoctorId) || {
-    id: 'DOC-001',
-    name: 'Dr. Ramesh Mehta',
-    specialization: 'General Medicine',
-    roomNumber: 'Room 101',
-    departmentName: 'General Medicine',
-    floor: 'Ground Floor',
-    dutyStatus: 'AVAILABLE',
-  };
-
-  // Fetch doctor's dedicated queue
-  const { data: doctorQueueData } = useQuery({
+  // Fetch dedicated doctor's queue & profile (short polling interval 3000ms)
+  const { data: doctorQueueData, isLoading: queueLoading } = useQuery({
     queryKey: ['doctorQueue', selectedDoctorId],
     queryFn: () => api.getDoctorQueue(selectedDoctorId),
     refetchInterval: 3000,
   });
 
+  // Resolve current doctor metadata
+  const currentDoctor = {
+    id: doctorQueueData?.doctorId || selectedDoctorId,
+    name: doctorQueueData?.doctorName || user?.name || 'Dr. Ramesh Mehta',
+    specialization: doctorQueueData?.specialization || user?.specialization || 'Internal Medicine',
+    roomNumber: doctorQueueData?.roomNumber || user?.roomNumber || 'Room 103',
+    floor: doctorQueueData?.floor || user?.floor || 'Ground Floor',
+    departmentName: doctorQueueData?.departmentName || user?.departmentName || 'General Medicine',
+    dutyStatus: doctorQueueData?.dutyStatus || dutyStatus,
+    shiftName: doctorQueueData?.shiftName || 'Morning (08:00 - 14:00)',
+    shiftStart: doctorQueueData?.shiftStart || '08:00',
+    shiftEnd: doctorQueueData?.shiftEnd || '14:00',
+    qualifications: doctorQueueData?.qualifications || 'MBBS, MD',
+    schedules: doctorQueueData?.schedules || [],
+  };
+
+  // Extract patient groupings
+  const activePatient = doctorQueueData?.currentPatient || null;
+  const waitingPatients: any[] = doctorQueueData?.waitingPatients || [];
+  const calledPatients: any[] = doctorQueueData?.calledPatients || [];
+  const followUpPatients: any[] = doctorQueueData?.followUpPatients || [];
+  const completedPatients: any[] = doctorQueueData?.completedPatients || [];
+
+  const allActivePatients = [
+    ...(activePatient ? [activePatient] : []),
+    ...calledPatients,
+    ...followUpPatients,
+    ...waitingPatients,
+  ];
+
+  // Resolve currently focused patient in workspace
+  const focusedPatient = 
+    (selectedPatientId ? allActivePatients.find(p => p.id === selectedPatientId) : null) ||
+    activePatient ||
+    calledPatients[0] ||
+    followUpPatients[0] ||
+    waitingPatients[0] ||
+    null;
+
+  // New patient real-time assignment detection
+  useEffect(() => {
+    if (!doctorQueueData) return;
+
+    const currentIncoming = [...waitingPatients, ...calledPatients, ...followUpPatients];
+    const incomingIds = currentIncoming.map(p => p.id);
+
+    if (isInitialLoadRef.current) {
+      incomingIds.forEach(id => knownQueueIdsRef.current.add(id));
+      isInitialLoadRef.current = false;
+      return;
+    }
+
+    const newlyAssigned = currentIncoming.find(p => !knownQueueIdsRef.current.has(p.id));
+    if (newlyAssigned) {
+      knownQueueIdsRef.current.add(newlyAssigned.id);
+      setNewPatientAlert({
+        token: newlyAssigned.token,
+        name: newlyAssigned.patientName,
+        priority: newlyAssigned.priority,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      });
+
+      // Play soft notification chime
+      try {
+        const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.frequency.setValueAtTime(587.33, audioCtx.currentTime); // D5
+        osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.15); // A5
+        gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+      } catch {
+        // audio context blocked or unsupported
+      }
+    }
+  }, [doctorQueueData, waitingPatients, calledPatients, followUpPatients]);
+
+  // Mutations
   const updateDutyMutation = useMutation({
     mutationFn: (newStatus: string) => api.updateDoctorStatus(selectedDoctorId, newStatus),
     onSuccess: (res) => {
@@ -119,94 +223,178 @@ export const DoctorPage: React.FC = () => {
     },
   });
 
-  const referSpecialistMutation = useMutation({
-    mutationFn: () => api.referSpecialist({
-      visitId: currentPatient?.visitId || 'VIS-2026-0001',
-      targetDoctorId: targetSpecialistId,
-      referralNotes: referralReason,
-      priority: referralUrgency,
-    }),
-    onSuccess: (res) => {
-      setShowSpecialistModal(false);
-      setConsultationSuccess(`Specialist Referral Issued to ${res.specialistName} (${res.specialization}). Token: ${res.token} at ${res.roomNumber}`);
+  const completeConsultationMutation = useMutation({
+    mutationFn: () => {
+      const payload: any = {
+        visitId: focusedPatient?.visitId,
+        clinicalNotes: `${diagnosis ? `Diagnosis: ${diagnosis}. ` : ''}${clinicalNotes}`.trim(),
+        nextAction: nextActionType,
+      };
+
+      if (nextActionType === 'LAB') {
+        payload.requestedService = labService;
+        payload.requiresFollowUp = requiresLabFollowUp;
+        payload.followUpDoctorId = selectedDoctorId;
+      } else if (nextActionType === 'SPECIALIST') {
+        payload.targetDoctorId = targetSpecialistId;
+        payload.referralNotes = specialistReason;
+        payload.priority = specialistUrgency;
+      } else if (nextActionType === 'PHARMACY') {
+        payload.prescription = prescriptionText;
+      }
+
+      return api.completeConsultation(payload);
+    },
+    onSuccess: (res: any) => {
+      setShowCompleteModal(false);
+      setShowConfirmationSummary(false);
+      setClinicalNotes('');
+      setDiagnosis('');
+      setSelectedPatientId(null);
+      setConsultationSuccess(res.message || `Consultation finalized. Next token: ${res.nextToken || 'Issued'}`);
       queryClient.invalidateQueries({ queryKey: ['doctorQueue', selectedDoctorId] });
       queryClient.invalidateQueries({ queryKey: ['queue'] });
       queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
+      queryClient.invalidateQueries({ queryKey: ['doctorRoster'] });
       queryClient.invalidateQueries({ queryKey: ['hospitalKPIs'] });
     },
   });
 
-  const completeMutation = useMutation({
-    mutationFn: () => api.completeConsultation({
-      visitId: currentPatient?.visitId || 'VIS-2026-0001',
-      clinicalNotes,
-      referralDepartmentId: referralDept,
-      requestedService,
-      requiresFollowUp,
-      followUpDoctorId: selectedDoctorId,
-    }),
-    onSuccess: (res) => {
-      setConsultationSuccess(`Consultation Completed. Next Destination Token: ${res.nextToken || 'LAB-031'}`);
-      queryClient.invalidateQueries({ queryKey: ['doctorQueue', selectedDoctorId] });
-      queryClient.invalidateQueries({ queryKey: ['queue'] });
-      queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
-      queryClient.invalidateQueries({ queryKey: ['hospitalKPIs'] });
-    },
-  });
+  // Filtered queue view
+  const filteredPatients = () => {
+    switch (activeQueueTab) {
+      case 'WAITING':
+        return waitingPatients;
+      case 'CALLED':
+        return calledPatients;
+      case 'IN_SERVICE':
+        return activePatient ? [activePatient] : [];
+      case 'FOLLOW_UP':
+        return followUpPatients;
+      case 'COMPLETED':
+        return completedPatients;
+      case 'ALL':
+      default:
+        return allActivePatients;
+    }
+  };
 
-  const activePatient = doctorQueueData?.currentPatient;
-  const waitingPatients = doctorQueueData?.waitingPatients || [];
-  const calledPatients = doctorQueueData?.calledPatients || [];
-  const currentPatient = activePatient || calledPatients[0] || waitingPatients[0];
+  const metrics = doctorQueueData?.metrics || {
+    newlyAssigned: waitingPatients.length + calledPatients.length,
+    totalWaiting: waitingPatients.length,
+    totalCalled: calledPatients.length,
+    totalInConsultation: activePatient ? 1 : 0,
+    totalFollowUp: followUpPatients.length,
+    totalCompleted: completedPatients.length,
+    urgentCount: waitingPatients.filter(p => p.priority === 'URGENT' || p.priority === 'EMERGENCY').length,
+    estimatedRemainingWorkloadMinutes: (waitingPatients.length + followUpPatients.length) * 10,
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Doctor Selector */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-clinical-blue shrink-0">
-            <Stethoscope className="w-5 h-5" />
+    <div className="space-y-5 font-sans">
+      {/* Real-Time Assignment Alert Toast */}
+      {newPatientAlert && (
+        <div className="bg-blue-600 text-white px-4 py-3 rounded-xl shadow-lg flex items-center justify-between gap-3 animate-slide-in">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4 animate-bounce" />
+            </div>
+            <div>
+              <div className="text-xs font-bold tracking-wide flex items-center gap-2">
+                <span>NEW PATIENT ASSIGNED TO YOUR DESK</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/20 font-mono">
+                  {newPatientAlert.time}
+                </span>
+                {newPatientAlert.priority === 'EMERGENCY' && (
+                  <span className="text-[10px] px-2 py-0.5 bg-red-500 font-bold rounded">EMERGENCY</span>
+                )}
+              </div>
+              <p className="text-xs text-blue-100 mt-0.5">
+                Token <strong>{newPatientAlert.token}</strong> — {newPatientAlert.name} has been checked in by Reception.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                const target = allActivePatients.find(p => p.token === newPatientAlert.token);
+                if (target) setSelectedPatientId(target.id);
+                setNewPatientAlert(null);
+              }}
+              className="px-3 py-1 bg-white text-blue-700 hover:bg-blue-50 text-xs font-bold rounded-lg shadow-sm transition-all"
+            >
+              View Patient
+            </button>
+            <button
+              onClick={() => setNewPatientAlert(null)}
+              className="p-1 hover:bg-white/20 rounded-md text-white/80 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Doctor Profile Header */}
+      <div className="bg-clinical-white border border-clinical-border rounded-2xl p-5 shadow-subtle flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-clinical-teal text-white flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+            {currentDoctor.name.replace('Dr. ', '').split(' ').map((n: string) => n[0]).join('').slice(0, 2)}
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight text-clinical-navy">
-                Doctor Consultation Desk
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-bold tracking-tight text-clinical-navy">
+                {currentDoctor.name}
               </h1>
-              {/* Doctor switcher dropdown */}
-              <select
-                value={selectedDoctorId}
-                onChange={(e) => setSelectedDoctorId(e.target.value)}
-                className="text-xs p-1 rounded-md border border-slate-300 bg-white font-bold text-clinical-blue focus:outline-none"
-              >
-                {doctorRoster.map((d: any) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.specialization} - {d.roomNumber})
-                  </option>
-                ))}
-              </select>
+              <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                {currentDoctor.id}
+              </span>
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200">
+                {currentDoctor.specialization}
+              </span>
+              {!isDoctorRole && (
+                <div className="flex items-center gap-1.5 ml-2">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase">Supervisor:</span>
+                  <select
+                    value={selectedDoctorId}
+                    onChange={(e) => setSelectedDoctorId(e.target.value)}
+                    className="text-xs p-1 rounded-md border border-slate-300 bg-white font-semibold text-clinical-blue"
+                  >
+                    {doctorRoster.map((d: any) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.specialization} - {d.roomNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
-            <p className="text-xs text-clinical-secondary mt-0.5">
-              {currentDoctor.name} • {currentDoctor.specialization} • {currentDoctor.roomNumber} ({currentDoctor.floor})
+            <p className="text-xs text-clinical-secondary mt-1 flex flex-wrap items-center gap-3">
+              <span>{currentDoctor.departmentName}</span>
+              <span>•</span>
+              <span className="font-semibold text-slate-700">{currentDoctor.roomNumber} ({currentDoctor.floor})</span>
+              <span>•</span>
+              <span>Shift: {currentDoctor.shiftName} ({currentDoctor.shiftStart} - {currentDoctor.shiftEnd})</span>
             </p>
           </div>
         </div>
 
-        {/* Duty Status Toggle */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-slate-500">Duty Status:</span>
-          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-white shadow-xs">
+        {/* Duty Status Switcher */}
+        <div className="flex items-center gap-2 self-start md:self-center">
+          <span className="text-xs font-semibold text-slate-500">Workstation Status:</span>
+          <div className="inline-flex rounded-xl border border-slate-200 p-1 bg-slate-50 shadow-xs">
             {[
-              { val: 'AVAILABLE', label: 'Available', color: 'bg-emerald-500 text-white' },
+              { val: 'AVAILABLE', label: 'Available', color: 'bg-emerald-600 text-white' },
               { val: 'ON_BREAK', label: 'On Break', color: 'bg-amber-500 text-white' },
               { val: 'OFF_DUTY', label: 'Off Duty', color: 'bg-slate-700 text-white' },
             ].map((s) => (
               <button
                 key={s.val}
                 onClick={() => updateDutyMutation.mutate(s.val)}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                   (currentDoctor.dutyStatus || dutyStatus) === s.val
                     ? `${s.color} shadow-xs`
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white'
                 }`}
               >
                 {s.label}
@@ -216,377 +404,608 @@ export const DoctorPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Metrics */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      {/* Personal Workload Overview Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <MetricCard
-          title="Waiting for You"
-          value={String(waitingPatients.length)}
-          subtext="Assigned Patients"
+          title="Waiting on You"
+          value={String(metrics.totalWaiting)}
+          subtext="Assigned initial OPD"
           icon={Clock}
         />
         <MetricCard
-          title="Current Patient"
-          value={currentPatient ? currentPatient.token : 'None'}
-          subtext={currentPatient ? currentPatient.patientName : 'Desk Idle'}
+          title="In Consultation"
+          value={activePatient ? activePatient.token : 'Desk Idle'}
+          subtext={activePatient ? activePatient.patientName : 'No active patient'}
           icon={Stethoscope}
         />
         <MetricCard
+          title="Follow-Up Queue"
+          value={String(metrics.totalFollowUp)}
+          subtext="Lab results ready"
+          icon={RotateCcw}
+        />
+        <MetricCard
+          title="Urgent & Priority"
+          value={String(metrics.urgentCount)}
+          subtext="High-acuity triage"
+          icon={ShieldAlert}
+        />
+        <MetricCard
           title="Completed Today"
-          value={String(doctorQueueData?.completedCount || 18)}
-          subtext="Consultations"
+          value={String(metrics.totalCompleted)}
+          subtext="Consultations closed"
           icon={CheckCircle2}
         />
         <MetricCard
-          title="Emergency Flags"
-          value={String(waitingPatients.filter((p: any) => p.priority === 'EMERGENCY').length)}
-          subtext="High-Priority Triage"
-          icon={ShieldAlert}
+          title="Est. Workload"
+          value={`~${metrics.estimatedRemainingWorkloadMinutes}m`}
+          subtext="Remaining today"
+          icon={Activity}
         />
       </div>
 
+      {/* Success Notification Banner */}
+      {consultationSuccess && (
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between shadow-2xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle className="w-4 h-4 text-emerald-600" />
+            <span>{consultationSuccess}</span>
+          </div>
+          <button
+            onClick={() => setConsultationSuccess(null)}
+            className="text-xs font-bold text-emerald-700 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Main Clinical Workstation Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Active Consultation Workspace */}
-        <div className="lg:col-span-7 bg-clinical-white border border-clinical-border rounded-xl p-6 shadow-subtle flex flex-col justify-between">
+        {/* Left Column: Focused Consultation Workspace */}
+        <div className="lg:col-span-7 bg-clinical-white border border-clinical-border rounded-2xl p-6 shadow-subtle flex flex-col justify-between min-h-[580px]">
           <div>
+            {/* Header */}
             <div className="flex items-center justify-between pb-4 border-b border-clinical-border mb-4">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-clinical-secondary">
                   Active Consultation Workspace
                 </span>
                 <h2 className="text-base font-bold text-clinical-navy">
-                  {currentPatient ? `${currentPatient.patientName} (${currentPatient.patientAge || 34}y, ${currentPatient.gender || 'Patient'})` : 'No Active Patient'}
+                  {focusedPatient 
+                    ? `${focusedPatient.patientName} (${focusedPatient.patientAge || 34}y, ${focusedPatient.patientGender || 'Adult'})` 
+                    : 'Workstation Idle — Select a patient from the queue'}
                 </h2>
               </div>
-              {currentPatient && (
+              {focusedPatient && (
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-mono font-bold px-2.5 py-1 bg-clinical-ice border border-slate-200 rounded-md">
-                    {currentPatient.token}
+                    {focusedPatient.token}
                   </span>
-                  {currentPatient.priority === 'EMERGENCY' ? (
-                    <span className="text-xs font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 animate-pulse">
+                  {focusedPatient.priority === 'EMERGENCY' ? (
+                    <span className="text-xs font-bold px-2.5 py-1 rounded bg-red-100 text-red-700 animate-pulse">
                       EMERGENCY
                     </span>
-                  ) : currentPatient.priority === 'URGENT' ? (
-                    <span className="text-xs font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                  ) : focusedPatient.priority === 'URGENT' ? (
+                    <span className="text-xs font-bold px-2.5 py-1 rounded bg-amber-100 text-amber-800">
                       URGENT
                     </span>
                   ) : (
-                    <StatusBadge status={currentPatient.status || 'WAITING'} size="sm" />
+                    <StatusBadge status={focusedPatient.status || 'WAITING'} size="sm" />
                   )}
                 </div>
               )}
             </div>
 
-            {/* Quick Actions to Call, Start, Recall, No-Show, Defer */}
-            {currentPatient && (
-              <div className="flex flex-wrap gap-2 mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <button
-                  onClick={() => callMutation.mutate(currentPatient.id)}
-                  className="px-3 py-1.5 bg-blue-50 text-clinical-blue border border-blue-200 rounded-md text-xs font-bold hover:bg-blue-100 flex items-center gap-1.5 transition-colors"
-                >
-                  <PhoneCall className="w-3.5 h-3.5" />
-                  <span>Call to {currentDoctor.roomNumber}</span>
-                </button>
-
-                <button
-                  onClick={() => recallMutation.mutate(currentPatient.id)}
-                  className="px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-md text-xs font-bold hover:bg-amber-100 flex items-center gap-1.5 transition-colors"
-                  title="Repeat public voice announcement"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Recall Audio</span>
-                </button>
-
-                <button
-                  onClick={() => startMutation.mutate(currentPatient.id)}
-                  className="px-3 py-1.5 bg-emerald-50 text-clinical-normal border border-emerald-200 rounded-md text-xs font-bold hover:bg-emerald-100 flex items-center gap-1.5 transition-colors"
-                >
-                  <Stethoscope className="w-3.5 h-3.5" />
-                  <span>Start Consultation</span>
-                </button>
-
-                <button
-                  onClick={() => deferMutation.mutate(currentPatient.id)}
-                  className="px-2.5 py-1.5 bg-slate-100 text-slate-700 border border-slate-200 rounded-md text-xs font-semibold hover:bg-slate-200 flex items-center gap-1 transition-colors"
-                  title="Patient requested more time; defer by 3 slots"
-                >
-                  <FastForward className="w-3.5 h-3.5" />
-                  <span>Defer (+3 slots)</span>
-                </button>
-
-                <button
-                  onClick={() => noShowMutation.mutate(currentPatient.id)}
-                  className="px-2.5 py-1.5 bg-red-50 text-red-700 border border-red-200 rounded-md text-xs font-semibold hover:bg-red-100 flex items-center gap-1 transition-colors"
-                  title="Mark patient as No-Show"
-                >
-                  <UserX className="w-3.5 h-3.5" />
-                  <span>No-Show</span>
-                </button>
-              </div>
-            )}
-
-            {/* Clinical Observations */}
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-clinical-navy mb-1">
-                  Physician Clinical Notes & Observations
-                </label>
-                <textarea
-                  rows={3}
-                  value={clinicalNotes}
-                  onChange={(e) => setClinicalNotes(e.target.value)}
-                  className="w-full text-xs p-2.5 rounded-md border border-clinical-border focus:outline-none focus:ring-1 focus:ring-clinical-blue bg-slate-50/50"
-                  placeholder="Record symptoms, diagnosis, vitals, and treatment instructions..."
-                />
-              </div>
-
-              {/* Department Referral Section */}
-              <div className="p-4 bg-clinical-ice rounded-xl border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold text-clinical-navy">
-                    <FlaskConical className="w-4 h-4 text-clinical-teal" />
-                    <span>Refer to Diagnostic Department</span>
+            {focusedPatient ? (
+              <div className="space-y-4">
+                {/* Clinical Context & Complaints */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                  <div className="flex justify-between items-center text-slate-500">
+                    <span>Visit Reference: <strong className="text-slate-800 font-mono">{focusedPatient.visitId}</strong></span>
+                    <span>Type: <strong className="text-slate-800">{focusedPatient.visitType || 'Outpatient OPD'}</strong></span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowSpecialistModal(true)}
-                    className="text-xs font-bold text-clinical-blue hover:text-blue-700 flex items-center gap-1 bg-white px-2.5 py-1 rounded-md border border-blue-200 shadow-2xs"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-clinical-blue" />
-                    <span>Refer to Specialist Doctor instead →</span>
-                  </button>
+                  <div>
+                    <span className="text-slate-500">Chief Complaint / Reason for Visit:</span>
+                    <p className="font-semibold text-clinical-navy mt-0.5">
+                      {focusedPatient.visitReason || focusedPatient.requestedService || 'General medical evaluation and clinical diagnosis'}
+                    </p>
+                  </div>
+                  {focusedPatient.referralNotes && (
+                    <div className="pt-1.5 border-t border-slate-200">
+                      <span className="text-slate-500">Referral Context:</span>
+                      <p className="font-medium text-teal-800 mt-0.5">{focusedPatient.referralNotes}</p>
+                    </div>
+                  )}
+                  {focusedPatient.consultationRound > 1 && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold">
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Round 2 Follow-Up: Diagnostic Results Ready for Review</span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-clinical-secondary mb-1">Destination Department</label>
-                    <select
-                      value={referralDept}
-                      onChange={(e) => setReferralDept(e.target.value)}
-                      className="w-full p-2 bg-clinical-white border border-clinical-border rounded-md font-medium"
+                {/* Patient Queue State Transition Action Bar */}
+                <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-blue-50/50 border border-blue-100">
+                  {focusedPatient.status === 'WAITING' && (
+                    <button
+                      onClick={() => callMutation.mutate(focusedPatient.id)}
+                      disabled={callMutation.isPending}
+                      className="px-3.5 py-2 bg-clinical-blue text-white rounded-lg text-xs font-bold hover:bg-blue-700 flex items-center gap-1.5 shadow-sm transition-all"
                     >
-                      <option value="DEP-LAB">Diagnostic Laboratory (1st Floor)</option>
-                      <option value="DEP-PHARM">Central Pharmacy (Ground Floor)</option>
-                    </select>
+                      <PhoneCall className="w-3.5 h-3.5" />
+                      <span>Call to {currentDoctor.roomNumber}</span>
+                    </button>
+                  )}
+
+                  {focusedPatient.status === 'CALLED' && (
+                    <>
+                      <button
+                        onClick={() => startMutation.mutate(focusedPatient.id)}
+                        disabled={startMutation.isPending}
+                        className="px-3.5 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 flex items-center gap-1.5 shadow-sm transition-all"
+                      >
+                        <Stethoscope className="w-3.5 h-3.5" />
+                        <span>Start Consultation</span>
+                      </button>
+
+                      <button
+                        onClick={() => recallMutation.mutate(focusedPatient.id)}
+                        disabled={recallMutation.isPending}
+                        className="px-2.5 py-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold hover:bg-amber-100 flex items-center gap-1"
+                        title="Repeat audio announcement"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Recall Audio</span>
+                      </button>
+                    </>
+                  )}
+
+                  {focusedPatient.status === 'IN_SERVICE' && (
+                    <button
+                      onClick={() => setShowCompleteModal(true)}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Complete Consultation & Authorize Next Action →</span>
+                    </button>
+                  )}
+
+                  {focusedPatient.status !== 'IN_SERVICE' && focusedPatient.status !== 'COMPLETED' && (
+                    <>
+                      <button
+                        onClick={() => deferMutation.mutate(focusedPatient.id)}
+                        disabled={deferMutation.isPending}
+                        className="px-2.5 py-2 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1"
+                        title="Defer patient by 3 positions"
+                      >
+                        <FastForward className="w-3.5 h-3.5" />
+                        <span>Defer (+3)</span>
+                      </button>
+
+                      <button
+                        onClick={() => noShowMutation.mutate(focusedPatient.id)}
+                        disabled={noShowMutation.isPending}
+                        className="px-2.5 py-2 bg-red-50 text-red-700 hover:bg-red-100 rounded-lg text-xs font-semibold flex items-center gap-1"
+                        title="Mark patient as No-Show"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>No-Show</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* Clinical Notes Inputs */}
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-clinical-navy mb-1">
+                      Provisional Diagnosis / Clinical Assessment
+                    </label>
+                    <input
+                      type="text"
+                      value={diagnosis}
+                      onChange={(e) => setDiagnosis(e.target.value)}
+                      placeholder="e.g. Acute febrile illness, suspect viral/dengue infection"
+                      className="w-full text-xs p-2.5 rounded-lg border border-clinical-border bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-clinical-blue"
+                    />
                   </div>
 
                   <div>
-                    <label className="block text-clinical-secondary mb-1">Requested Clinical Service</label>
-                    <input
-                      type="text"
-                      value={requestedService}
-                      onChange={(e) => setRequestedService(e.target.value)}
-                      className="w-full p-2 bg-clinical-white border border-clinical-border rounded-md"
+                    <label className="block text-xs font-semibold text-clinical-navy mb-1">
+                      Physician Clinical Notes & Observations
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={clinicalNotes}
+                      onChange={(e) => setClinicalNotes(e.target.value)}
+                      placeholder="Record symptoms, clinical findings, vitals, patient observations, and directives..."
+                      className="w-full text-xs p-2.5 rounded-lg border border-clinical-border bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-clinical-blue"
                     />
                   </div>
                 </div>
-
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="checkbox"
-                    id="followup"
-                    checked={requiresFollowUp}
-                    onChange={(e) => setRequiresFollowUp(e.target.checked)}
-                    className="rounded text-clinical-blue"
-                  />
-                  <label htmlFor="followup" className="text-xs text-clinical-navy font-medium">
-                    Require Round 2 Follow-Up Consultation after test results are ready
-                  </label>
-                </div>
               </div>
-            </div>
-          </div>
-
-          <div className="mt-6 pt-4 border-t border-clinical-border space-y-3">
-            <div className="flex gap-2">
-              <button
-                onClick={() => completeMutation.mutate()}
-                disabled={completeMutation.isPending || !currentPatient}
-                className="flex-1 py-2.5 bg-clinical-blue text-clinical-white text-xs font-bold rounded-xl hover:bg-blue-700 transition-colors shadow-subtle flex items-center justify-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Complete Consultation & Issue Lab/Pharmacy Referral</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowSpecialistModal(true)}
-                disabled={!currentPatient}
-                className="py-2.5 px-4 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl transition-colors shadow-subtle flex items-center gap-1.5"
-              >
-                <Stethoscope className="w-4 h-4" />
-                <span>Refer Specialist</span>
-              </button>
-            </div>
-
-            {consultationSuccess && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between">
-                <span>{consultationSuccess}</span>
-                <button
-                  onClick={() => navigate('/laboratory')}
-                  className="font-bold underline text-clinical-teal"
-                >
-                  View Lab Workstation
-                </button>
+            ) : (
+              <div className="py-20 text-center text-slate-400 space-y-3">
+                <Stethoscope className="w-10 h-10 mx-auto text-slate-300" />
+                <p className="text-xs">No patient actively selected. Choose an assigned patient from the queue table on the right.</p>
               </div>
             )}
           </div>
+
+          {/* Bottom Action Footer */}
+          {focusedPatient && (
+            <div className="mt-6 pt-4 border-t border-clinical-border flex items-center justify-between">
+              <span className="text-[11px] text-clinical-secondary">
+                Authenticated Physician: <strong>{currentDoctor.name}</strong> • Room: <strong>{currentDoctor.roomNumber}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCompleteModal(true)}
+                className="px-4 py-2.5 bg-clinical-blue hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Complete Consultation Dialog</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Doctor Consultation Queue Table */}
-        <div className="lg:col-span-5 bg-clinical-white border border-clinical-border rounded-xl p-6 shadow-subtle flex flex-col">
-          <div className="flex items-center justify-between pb-3 border-b border-clinical-border mb-4">
+        {/* Right Column: Doctor's Dedicated Patient Queue */}
+        <div className="lg:col-span-5 bg-clinical-white border border-clinical-border rounded-2xl p-5 shadow-subtle flex flex-col min-h-[580px]">
+          <div className="flex items-center justify-between pb-3 border-b border-clinical-border mb-3">
             <div>
-              <h3 className="text-sm font-bold text-clinical-navy">Waiting Consultation Queue</h3>
-              <span className="text-xs text-clinical-secondary">{currentDoctor.name}'s Patients</span>
+              <h3 className="text-sm font-bold text-clinical-navy">
+                {currentDoctor.name}'s Queue
+              </h3>
+              <p className="text-[11px] text-clinical-secondary">
+                Personal Patient Assignment Roster
+              </p>
             </div>
-            <span className="text-xs font-bold text-clinical-secondary px-2 py-0.5 bg-slate-100 rounded">
+            <span className="text-xs font-bold text-slate-700 px-2.5 py-1 bg-slate-100 rounded-lg">
               {currentDoctor.roomNumber}
             </span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2 max-h-[480px]">
-            {waitingPatients.length === 0 && calledPatients.length === 0 ? (
+          {/* Queue Filter Tabs */}
+          <div className="flex flex-wrap gap-1 pb-3 border-b border-clinical-border text-[11px] font-semibold">
+            {[
+              { id: 'ALL', label: 'All', count: allActivePatients.length },
+              { id: 'WAITING', label: 'Waiting', count: waitingPatients.length },
+              { id: 'CALLED', label: 'Called', count: calledPatients.length },
+              { id: 'FOLLOW_UP', label: 'Follow-Up', count: followUpPatients.length, badge: followUpPatients.length > 0 },
+              { id: 'COMPLETED', label: 'Done', count: completedPatients.length },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveQueueTab(tab.id as any)}
+                className={`px-2.5 py-1 rounded-lg transition-all ${
+                  activeQueueTab === tab.id
+                    ? 'bg-clinical-blue text-white font-bold shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {tab.label} ({tab.count})
+                {tab.badge && (
+                  <span className="ml-1 inline-block w-1.5 h-1.5 bg-purple-400 rounded-full animate-ping" />
+                )}
+              </button>
+            ))}
+          </div>
+
+          {/* Patient Cards List */}
+          <div className="flex-1 overflow-y-auto space-y-2 mt-3 max-h-[440px] pr-1">
+            {filteredPatients().length === 0 ? (
               <div className="p-8 text-center text-slate-400 text-xs">
-                No patients currently waiting in this doctor's queue.
+                No patients currently in this view.
               </div>
             ) : (
-              [...calledPatients, ...waitingPatients].map((item: any) => (
-                <div 
-                  key={item.id}
-                  className={`p-3 rounded-xl border text-xs flex items-center justify-between transition-colors
-                    ${item.priority === 'EMERGENCY' ? 'bg-red-50/70 border-red-300' : item.status === 'CALLED' ? 'bg-amber-50/70 border-amber-300' : 'bg-slate-50 border-slate-200'}
-                  `}
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-clinical-navy">{item.token}</span>
-                      <span className="font-semibold text-clinical-navy">{item.patientName}</span>
-                      <span className="text-slate-400">({item.patientAge || 34}y)</span>
-                      {item.priority === 'EMERGENCY' && (
-                        <span className="px-1.5 py-0.2 bg-red-100 text-red-700 text-[10px] font-bold rounded">EMERGENCY</span>
+              filteredPatients().map((item: any) => {
+                const isSelected = focusedPatient?.id === item.id;
+                const isFollowUp = item.consultationRound > 1;
+
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedPatientId(item.id)}
+                    className={`p-3 rounded-xl border text-xs cursor-pointer transition-all flex items-center justify-between
+                      ${isSelected ? 'ring-2 ring-clinical-blue border-clinical-blue bg-blue-50/40' : 'bg-slate-50/60 border-slate-200 hover:bg-slate-100/60'}
+                      ${item.priority === 'EMERGENCY' ? 'border-red-300 bg-red-50/40' : ''}
+                      ${isFollowUp ? 'border-purple-300 bg-purple-50/30' : ''}
+                    `}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-clinical-navy">{item.token}</span>
+                        <span className="font-semibold text-clinical-navy">{item.patientName}</span>
+                        <span className="text-slate-400">({item.patientAge || 34}y)</span>
+                        {item.priority === 'EMERGENCY' && (
+                          <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[9px] font-bold rounded">
+                            EMERGENCY
+                          </span>
+                        )}
+                        {isFollowUp && (
+                          <span className="px-1.5 py-0.5 bg-purple-100 text-purple-700 text-[9px] font-bold rounded">
+                            FOLLOW-UP
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-clinical-secondary mt-1 flex items-center gap-2">
+                        <span>Wait: ~{item.estimatedWaitMinutes || 10}m</span>
+                        <span>•</span>
+                        <span>{item.status}</span>
+                        {item.visitReason && (
+                          <>
+                            <span>•</span>
+                            <span className="truncate max-w-[140px]">{item.visitReason}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {item.status === 'WAITING' && (
+                        <button
+                          onClick={() => callMutation.mutate(item.id)}
+                          className="px-2 py-1 bg-clinical-blue text-white rounded-md text-[11px] font-bold hover:bg-blue-700 shadow-2xs"
+                        >
+                          Call
+                        </button>
                       )}
-                      {item.priority === 'URGENT' && (
-                        <span className="px-1.5 py-0.2 bg-amber-100 text-amber-800 text-[10px] font-bold rounded">URGENT</span>
+                      {item.status === 'CALLED' && (
+                        <button
+                          onClick={() => startMutation.mutate(item.id)}
+                          className="px-2 py-1 bg-emerald-600 text-white rounded-md text-[11px] font-bold hover:bg-emerald-700 shadow-2xs"
+                        >
+                          Start
+                        </button>
                       )}
                     </div>
-                    <span className="text-[11px] text-clinical-secondary mt-0.5 block">
-                      Wait: ~{item.estimatedWaitMinutes}m • Pos: {item.position || 1}
-                    </span>
                   </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => callMutation.mutate(item.id)}
-                      className="px-2 py-1 bg-clinical-blue text-white rounded text-[11px] font-bold hover:bg-blue-700"
-                      title="Call this patient"
-                    >
-                      Call
-                    </button>
-                    <button
-                      onClick={() => deferMutation.mutate(item.id)}
-                      className="p-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px] font-bold"
-                      title="Defer +3"
-                    >
-                      +3
-                    </button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
       </div>
 
-      {/* Specialist Referral Modal */}
-      {showSpecialistModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      {/* Mandatory Consultation Completion & Action Modal */}
+      {showCompleteModal && focusedPatient && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b">
               <div>
                 <h3 className="text-base font-bold text-clinical-navy flex items-center gap-2">
-                  <Stethoscope className="w-4 h-4 text-clinical-blue" />
-                  <span>Refer Patient to Specialist Doctor</span>
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <span>Complete Consultation & Authorize Next Step</span>
                 </h3>
-                <span className="text-xs text-slate-500">
-                  Patient: {currentPatient?.patientName || 'Rahul Sharma'} ({currentPatient?.token || 'GM-024'})
-                </span>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Patient: <strong>{focusedPatient.patientName}</strong> ({focusedPatient.token}) • Doctor: <strong>{currentDoctor.name}</strong>
+                </p>
               </div>
               <button
-                onClick={() => setShowSpecialistModal(false)}
+                onClick={() => { setShowCompleteModal(false); setShowConfirmationSummary(false); }}
                 className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold"
               >
                 ×
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-clinical-navy mb-1">
-                  Select Target Specialist ({doctorRoster.length} doctors)
-                </label>
-                <select
-                  value={targetSpecialistId}
-                  onChange={(e) => setTargetSpecialistId(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-slate-300 bg-white font-medium"
-                >
-                  {doctorRoster
-                    .filter((d: any) => d.id !== selectedDoctorId)
-                    .map((d: any) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} — {d.specialization} ({d.roomNumber}, {d.floor}) [{d.dutyStatus}]
-                      </option>
+            {!showConfirmationSummary ? (
+              <div className="space-y-4 text-xs">
+                <div>
+                  <label className="block font-bold text-clinical-navy mb-2">
+                    Select Mandatory Next Action for Patient Journey:
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      { id: 'LAB', title: '1. Diagnostic Laboratory', desc: 'Blood, swab, imaging or pathological testing', icon: FlaskConical },
+                      { id: 'SPECIALIST', title: '2. Specialist Referral', desc: 'Transfer to another specialty physician', icon: Stethoscope },
+                      { id: 'PHARMACY', title: '3. Central Pharmacy', desc: 'Medication dispensing and prescription fill', icon: Pill },
+                      { id: 'FOLLOW_UP', title: '4. Follow-Up Consultation', desc: 'Schedule return review with this doctor', icon: RotateCcw },
+                      { id: 'DISCHARGE', title: '5. Complete Hospital Visit', desc: 'Discharge patient with home care advice', icon: CheckCircle },
+                    ].map((opt) => (
+                      <div
+                        key={opt.id}
+                        onClick={() => setNextActionType(opt.id as any)}
+                        className={`p-3 rounded-xl border cursor-pointer transition-all ${
+                          nextActionType === opt.id
+                            ? 'border-clinical-blue bg-blue-50/50 shadow-xs'
+                            : 'border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 font-bold text-slate-800">
+                          <opt.icon className={`w-4 h-4 ${nextActionType === opt.id ? 'text-clinical-blue' : 'text-slate-400'}`} />
+                          <span>{opt.title}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1">{opt.desc}</p>
+                      </div>
                     ))}
-                </select>
-              </div>
+                  </div>
+                </div>
 
-              <div>
-                <label className="block font-semibold text-clinical-navy mb-1">
-                  Referral Urgency
-                </label>
-                <select
-                  value={referralUrgency}
-                  onChange={(e) => setReferralUrgency(e.target.value)}
-                  className="w-full p-2 rounded-lg border border-slate-300 bg-white"
-                >
-                  <option value="NORMAL">Standard Specialist OPD</option>
-                  <option value="URGENT">Urgent Evaluation Required</option>
-                  <option value="EMERGENCY">Emergency Direct Consultation</option>
-                </select>
-              </div>
+                {/* Sub-form based on selection */}
+                {nextActionType === 'LAB' && (
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Requested Diagnostic Test(s) *
+                      </label>
+                      <input
+                        type="text"
+                        value={labService}
+                        onChange={(e) => setLabService(e.target.value)}
+                        placeholder="e.g. Complete Blood Count (CBC) & Dengue Serology"
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg"
+                        required
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="labFu"
+                        checked={requiresLabFollowUp}
+                        onChange={(e) => setRequiresLabFollowUp(e.target.checked)}
+                        className="rounded text-clinical-blue"
+                      />
+                      <label htmlFor="labFu" className="text-slate-700 font-medium">
+                        Patient must return to my desk for follow-up once test results are ready
+                      </label>
+                    </div>
+                  </div>
+                )}
 
-              <div>
-                <label className="block font-semibold text-clinical-navy mb-1">
-                  Clinical Referral Reason & Handover Notes *
-                </label>
-                <textarea
-                  rows={3}
-                  value={referralReason}
-                  onChange={(e) => setReferralReason(e.target.value)}
-                  className="w-full p-2 rounded-lg border border-slate-300 bg-slate-50"
-                  placeholder="Detail symptoms, provisional diagnosis, and reason for specialist referral..."
-                />
-              </div>
-            </div>
+                {nextActionType === 'SPECIALIST' && (
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Select Specialist Doctor ({doctorRoster.length - 1} eligible specialists) *
+                      </label>
+                      <select
+                        value={targetSpecialistId}
+                        onChange={(e) => setTargetSpecialistId(e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg font-medium"
+                      >
+                        {doctorRoster
+                          .filter((d: any) => d.id !== selectedDoctorId)
+                          .map((d: any) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} — {d.specialization} ({d.roomNumber}, {d.floor}) [{d.dutyStatus}]
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Referral Urgency
+                      </label>
+                      <select
+                        value={specialistUrgency}
+                        onChange={(e) => setSpecialistUrgency(e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg"
+                      >
+                        <option value="NORMAL">Standard Specialist OPD</option>
+                        <option value="URGENT">Urgent Specialist Evaluation</option>
+                        <option value="EMERGENCY">Emergency Direct Consultation</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Clinical Referral Reason & Handover Directives *
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={specialistReason}
+                        onChange={(e) => setSpecialistReason(e.target.value)}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg"
+                        placeholder="State clinical rationale for specialist referral..."
+                      />
+                    </div>
+                  </div>
+                )}
 
-            <div className="pt-2 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setShowSpecialistModal(false)}
-                className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => referSpecialistMutation.mutate()}
-                disabled={referSpecialistMutation.isPending}
-                className="flex-1 py-2 bg-clinical-blue hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Confirm Specialist Referral</span>
-              </button>
-            </div>
+                {nextActionType === 'PHARMACY' && (
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                    <label className="block font-semibold text-slate-700">
+                      Prescription & Dispensing Directives *
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={prescriptionText}
+                      onChange={(e) => setPrescriptionText(e.target.value)}
+                      className="w-full p-2 bg-white border border-slate-300 rounded-lg"
+                      placeholder="Medication, dosage, duration, and instructions..."
+                    />
+                  </div>
+                )}
+
+                {nextActionType === 'DISCHARGE' && (
+                  <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200 text-emerald-800 text-xs">
+                    <p className="font-semibold">Patient Outpatient Visit Completion</p>
+                    <p className="mt-1 text-[11px] text-emerald-700">
+                      Confirming this action marks the visit as fully completed. The patient will be cleared for outpatient exit.
+                    </p>
+                  </div>
+                )}
+
+                <div className="pt-2 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowCompleteModal(false)}
+                    className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold transition-all"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmationSummary(true)}
+                    className="flex-1 py-2.5 bg-clinical-blue hover:bg-blue-700 text-white rounded-xl font-bold shadow-sm transition-all"
+                  >
+                    Review & Confirm →
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Confirmation Summary View (Requirement 19) */
+              <div className="space-y-4 text-xs">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <h4 className="font-bold text-clinical-navy uppercase text-[11px] tracking-wider">
+                    Consultation Completion Confirmation Summary
+                  </h4>
+                  <div className="grid grid-cols-2 gap-2 text-slate-600 pt-1">
+                    <div>Patient: <strong className="text-slate-800">{focusedPatient.patientName} ({focusedPatient.token})</strong></div>
+                    <div>Consulting Doctor: <strong className="text-slate-800">{currentDoctor.name}</strong></div>
+                    <div>Room: <strong className="text-slate-800">{currentDoctor.roomNumber}</strong></div>
+                    <div>Action Authorized: <strong className="text-clinical-blue">{nextActionType}</strong></div>
+                  </div>
+                  {nextActionType === 'LAB' && (
+                    <div className="text-slate-700 pt-2 border-t border-slate-200">
+                      Destination: <strong>Diagnostic Laboratory (1st Floor)</strong> — Test: <strong>{labService}</strong>
+                    </div>
+                  )}
+                  {nextActionType === 'SPECIALIST' && (
+                    <div className="text-slate-700 pt-2 border-t border-slate-200">
+                      Specialist: <strong>{doctorRoster.find((d: any) => d.id === targetSpecialistId)?.name || targetSpecialistId}</strong> • Urgency: <strong>{specialistUrgency}</strong>
+                    </div>
+                  )}
+                  {nextActionType === 'PHARMACY' && (
+                    <div className="text-slate-700 pt-2 border-t border-slate-200">
+                      Destination: <strong>Central Pharmacy (Ground Floor Exit Lobby)</strong>
+                    </div>
+                  )}
+                  {clinicalNotes && (
+                    <div className="text-slate-700 pt-2 border-t border-slate-200">
+                      Recorded Clinical Notes: <em>{clinicalNotes}</em>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmationSummary(false)}
+                    className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold"
+                  >
+                    ← Back to Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => completeConsultationMutation.mutate()}
+                    disabled={completeConsultationMutation.isPending}
+                    className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    {completeConsultationMutation.isPending ? (
+                      <span>Submitting to Backend...</span>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Confirm & Finalize Consultation</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

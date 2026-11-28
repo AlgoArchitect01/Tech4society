@@ -196,12 +196,45 @@ class Command(BaseCommand):
         docs = {}
         days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
         schedules_created = 0
+        default_doc_pass = os.environ.get('DEFAULT_DOCTOR_PASSWORD', 'Doctor@123')
+        default_staff_pass = os.environ.get('DEFAULT_STAFF_PASSWORD', 'Staff@123')
+
+        doctor_usernames = {
+            "DOC-001": "dr.mehta",
+            "DOC-002": "dr.iyer",
+            "DOC-003": "dr.kulkarni",
+            "DOC-004": "dr.rathore",
+            "DOC-005": "dr.pillai",
+            "DOC-006": "dr.sharma",
+            "DOC-007": "dr.deshmukh",
+            "DOC-008": "dr.bannerjee",
+            "DOC-009": "dr.qureshi",
+            "DOC-010": "dr.bhatt",
+            "DOC-011": "dr.kapoor",
+            "DOC-012": "dr.swaminathan",
+            "DOC-013": "dr.sundaram",
+            "DOC-014": "dr.gupta",
+            "DOC-015": "dr.rao",
+            "DOC-EMERG-01": "dr.verma",
+        }
 
         for doc_tuple in doctors_data:
             doc_id, name, dept_id, room, spec, quals, shift_name, s_start, s_end, max_pts = doc_tuple
+            uname = doctor_usernames.get(doc_id, f"dr.{doc_id.lower().replace('-', '')}")
+            email = f"{uname}@flowcare.hospital"
+            user_obj, _ = User.objects.get_or_create(username=uname, defaults={'email': email})
+            user_obj.email = email
+            user_obj.set_password(default_doc_pass)
+            user_obj.is_staff = True
+            name_parts = name.replace('Dr. ', '').split()
+            user_obj.first_name = name_parts[0] if name_parts else 'Doctor'
+            user_obj.last_name = name_parts[-1] if len(name_parts) > 1 else ''
+            user_obj.save()
+
             doc_obj, _ = Doctor.objects.update_or_create(
                 id=doc_id,
                 defaults={
+                    "user": user_obj,
                     "name": name,
                     "department": depts[dept_id],
                     "room_number": room,
@@ -357,21 +390,31 @@ class Command(BaseCommand):
 
         self.stdout.write(f"  [OK] Seeded {len(demo_patients)} demonstration patient scenarios across all workflows.")
 
-        # 6. Administrator Account Setup (Environment-driven or guidance)
-        admin_user = os.environ.get("DJANGO_ADMIN_USERNAME")
-        admin_pass = os.environ.get("DJANGO_ADMIN_PASSWORD")
+        # 6. Staff & Administrator Accounts Provisioning
+        admin_user = os.environ.get("DJANGO_ADMIN_USERNAME", "admin")
+        admin_pass = os.environ.get("DJANGO_ADMIN_PASSWORD", "flowcare@admin2026")
         admin_email = os.environ.get("DJANGO_ADMIN_EMAIL", "admin@flowcare.hospital")
 
-        if admin_user and admin_pass:
-            if not User.objects.filter(username=admin_user).exists():
-                User.objects.create_superuser(username=admin_user, email=admin_email, password=admin_pass)
-                self.stdout.write(self.style.SUCCESS(f"  [OK] Created superuser '{admin_user}' from environment variables."))
-            else:
-                self.stdout.write(f"  [INFO] Superuser '{admin_user}' already exists.")
-        else:
-            self.stdout.write(self.style.WARNING(
-                "  [NOTE] DJANGO_ADMIN_USERNAME and DJANGO_ADMIN_PASSWORD not set in environment.\n"
-                "         To create an administrative user, run: python manage.py createsuperuser"
-            ))
+        admin_obj, _ = User.objects.get_or_create(username=admin_user, defaults={"email": admin_email, "is_superuser": True, "is_staff": True})
+        admin_obj.set_password(admin_pass)
+        admin_obj.is_superuser = True
+        admin_obj.is_staff = True
+        admin_obj.save()
+        self.stdout.write(self.style.SUCCESS(f"  [OK] Provisioned administrator user '{admin_user}'."))
 
+        # Non-clinical workstations
+        staff_accounts = [
+            ("receptionist", "priya.reception@flowcare.hospital", "Priya", "Verma", default_staff_pass),
+            ("lab_tech", "arun.lab@flowcare.hospital", "Arun", "Nair", default_staff_pass),
+            ("pharmacist", "sunita.pharmacy@flowcare.hospital", "Sunita", "Rao", default_staff_pass),
+        ]
+        for s_user, s_email, s_fname, s_lname, s_pass in staff_accounts:
+            stf_u, _ = User.objects.get_or_create(username=s_user, defaults={"email": s_email})
+            stf_u.set_password(s_pass)
+            stf_u.first_name = s_fname
+            stf_u.last_name = s_lname
+            stf_u.is_staff = True
+            stf_u.save()
+
+        self.stdout.write(self.style.SUCCESS("  [OK] Provisioned operational workstation staff accounts (receptionist, lab_tech, pharmacist)."))
         self.stdout.write(self.style.SUCCESS("\nFlowCare synthetic demonstration database initialized successfully!"))

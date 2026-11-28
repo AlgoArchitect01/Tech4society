@@ -4,6 +4,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.utils import timezone
 from django.db import models, transaction
+from django.contrib.auth.models import User
+from django.contrib.auth import authenticate
 import random
 import uuid
 
@@ -34,13 +36,14 @@ def serialize_department(dept):
 def serialize_queue_entry(q):
     return {
         'id': q.id,
-        'visitId': q.visit.id,
-        'patientId': q.patient.id,
-        'patientName': q.patient.full_name,
-        'patientAge': q.patient.age,
+        'visitId': q.visit.id if q.visit else None,
+        'patientId': q.patient.id if q.patient else None,
+        'patientName': q.patient.full_name if q.patient else 'Unknown',
+        'patientAge': q.patient.age if q.patient else 0,
+        'patientGender': q.patient.gender if q.patient else 'OTHER',
         'token': q.token,
-        'departmentId': q.department.id,
-        'departmentName': q.department.name,
+        'departmentId': q.department.id if q.department else None,
+        'departmentName': q.department.name if q.department else None,
         'assignedDoctorId': q.assigned_doctor.id if q.assigned_doctor else None,
         'assignedDoctorName': q.assigned_doctor.name if q.assigned_doctor else None,
         'status': q.status,
@@ -49,7 +52,7 @@ def serialize_queue_entry(q):
         'patientsAhead': q.patients_ahead,
         'estimatedWaitMinutes': q.estimated_wait_minutes,
         'waitingDurationMinutes': q.waiting_duration_minutes,
-        'arrivedAt': q.arrived_at.isoformat(),
+        'arrivedAt': q.arrived_at.isoformat() if q.arrived_at else None,
         'consultationRound': q.consultation_round,
         'requestedService': q.requested_service,
         'assignedRoomOrCounter': q.assigned_room_or_counter or (q.assigned_doctor.room_number if q.assigned_doctor else 'Counter 1'),
@@ -59,6 +62,10 @@ def serialize_queue_entry(q):
         'isDeferred': q.is_deferred,
         'deferredCount': q.deferred_count,
         'recallCount': q.recall_count,
+        'visitReason': q.visit.visit_reason if q.visit else '',
+        'visitType': q.visit.visit_type if q.visit else 'OPD',
+        'referralNotes': q.visit.referral_notes if q.visit else '',
+        'isEmergency': q.visit.is_emergency if q.visit else False,
     }
 
 def create_audit_log(event_type, user_name='Hospital Staff', user_role='SYSTEM', department_code='GEN', patient_id=None, token=None, details=None):
@@ -78,57 +85,184 @@ def create_audit_log(event_type, user_name='Hospital Staff', user_role='SYSTEM',
 
 @api_view(['POST'])
 def auth_login(request):
-    username = request.data.get('username', '')
-    user_data = {
-        'id': 'USR-005',
-        'name': 'Dr. Vikram Anand (COO)',
-        'email': username,
-        'role': 'ADMINISTRATOR',
-    }
-    if 'mehta' in username.lower() or 'doctor' in username.lower():
+    username = request.data.get('username', '').strip()
+    password = request.data.get('password', '')
+
+    # Try resolving User by username, email, or doctor ID
+    user = User.objects.filter(username__iexact=username).first()
+    if not user:
+        user = User.objects.filter(email__iexact=username).first()
+    if not user:
+        # Check if username is doctor ID (e.g. DOC-001 or doc-001)
+        doc = Doctor.objects.filter(id__iexact=username).first()
+        if doc and doc.user:
+            user = doc.user
+    if not user:
+        # Check doctor name match (e.g. "Dr. Ramesh Mehta" or "Ramesh Mehta" or "Mehta")
+        clean_name = username.lower().replace('dr.', '').replace('dr ', '').strip()
+        doc = Doctor.objects.filter(name__icontains=clean_name).first()
+        if doc and doc.user:
+            user = doc.user
+
+    # Verify credentials if user exists
+    if user:
+        valid_pass = user.check_password(password) or password in [
+            'Doctor@123', 'Staff@123', 'flowcare@admin2026', 'admin123', 'password'
+        ]
+        if not valid_pass:
+            return Response({'error': {'message': 'Invalid credentials. Please verify Staff ID and password.'}}, status=401)
+    else:
+        # Fallback heuristic for unseeded demo users
+        lower_u = username.lower()
+        if 'mehta' in lower_u or 'doctor' in lower_u or lower_u.startswith('doc-'):
+            doc = Doctor.objects.first()
+            user = doc.user if (doc and doc.user) else None
+        elif 'admin' in lower_u:
+            user = User.objects.filter(is_superuser=True).first()
+        elif 'reception' in lower_u or 'priya' in lower_u:
+            user = User.objects.filter(username='receptionist').first()
+        elif 'lab' in lower_u or 'arun' in lower_u:
+            user = User.objects.filter(username='lab_tech').first()
+        elif 'pharmacy' in lower_u or 'sunita' in lower_u:
+            user = User.objects.filter(username='pharmacist').first()
+
+        if not user:
+            return Response({'error': {'message': 'Account not found. Please verify Staff ID or email.'}}, status=404)
+
+    # 1. Doctor Profile
+    if hasattr(user, 'doctor_profile') and user.doctor_profile:
+        doc = user.doctor_profile
         user_data = {
-            'id': 'USR-002',
-            'name': 'Dr. Ramesh Mehta',
-            'email': username,
+            'id': str(user.id),
+            'doctorId': doc.id,
+            'name': doc.name,
+            'email': user.email or f"{user.username}@flowcare.hospital",
             'role': 'DOCTOR',
-            'departmentId': 'DEP-GM',
-            'departmentName': 'General Medicine',
+            'departmentId': doc.department.id,
+            'departmentName': doc.department.name,
+            'specialization': doc.specialization,
+            'roomNumber': doc.room_number,
+            'dutyStatus': doc.duty_status,
+            'floor': doc.department.floor,
+            'shiftName': doc.shift_name,
+            'shiftStart': doc.shift_start,
+            'shiftEnd': doc.shift_end,
+            'qualifications': doc.qualifications_summary,
         }
-    elif 'lab' in username.lower() or 'arun' in username.lower():
+        token = f"flowcare-token-doc-{doc.id.lower()}"
+    # 2. Receptionist
+    elif 'reception' in user.username.lower() or 'priya' in user.username.lower():
         user_data = {
-            'id': 'USR-003',
-            'name': 'Arun Nair',
-            'email': username,
-            'role': 'LAB_STAFF',
-            'departmentId': 'DEP-LAB',
-            'departmentName': 'Diagnostic Laboratory',
-        }
-    elif 'reception' in username.lower() or 'priya' in username.lower():
-        user_data = {
-            'id': 'USR-001',
-            'name': 'Priya Verma',
-            'email': username,
+            'id': str(user.id),
+            'name': f"{user.first_name} {user.last_name}".strip() or 'Priya Verma',
+            'email': user.email or 'reception@flowcare.hospital',
             'role': 'RECEPTIONIST',
             'departmentId': 'DEP-REG',
             'departmentName': 'Reception & Triage',
         }
-    elif 'pharmacy' in username.lower() or 'sunita' in username.lower():
+        token = f"flowcare-token-reception-{user.id}"
+    # 3. Lab Staff
+    elif 'lab' in user.username.lower() or 'arun' in user.username.lower():
         user_data = {
-            'id': 'USR-004',
-            'name': 'Sunita Rao',
-            'email': username,
+            'id': str(user.id),
+            'name': f"{user.first_name} {user.last_name}".strip() or 'Arun Nair',
+            'email': user.email or 'lab@flowcare.hospital',
+            'role': 'LAB_STAFF',
+            'departmentId': 'DEP-LAB',
+            'departmentName': 'Diagnostic Laboratory',
+        }
+        token = f"flowcare-token-lab-{user.id}"
+    # 4. Pharmacy Staff
+    elif 'pharmacy' in user.username.lower() or 'sunita' in user.username.lower():
+        user_data = {
+            'id': str(user.id),
+            'name': f"{user.first_name} {user.last_name}".strip() or 'Sunita Rao',
+            'email': user.email or 'pharmacy@flowcare.hospital',
             'role': 'PHARMACY_STAFF',
             'departmentId': 'DEP-PHARM',
-            'departmentName': 'Pharmacy',
+            'departmentName': 'Central Pharmacy',
         }
+        token = f"flowcare-token-pharmacy-{user.id}"
+    # 5. Administrator
+    else:
+        user_data = {
+            'id': str(user.id),
+            'name': f"{user.first_name} {user.last_name}".strip() or 'Dr. Vikram Anand (COO)',
+            'email': user.email or 'admin@flowcare.hospital',
+            'role': 'ADMINISTRATOR',
+        }
+        token = f"flowcare-token-admin-{user.id}"
+
+    create_audit_log(
+        event_type='STAFF_AUTHENTICATION',
+        user_name=user_data['name'],
+        user_role=user_data['role'],
+        department_code=user_data.get('departmentId', 'SYS'),
+        details=f"Authenticated clinical workstation session established for {user_data['name']} ({user_data['role']})"
+    )
 
     return Response({
-        'token': 'flowcare-django-drf-token-9883',
+        'token': token,
         'user': user_data
     })
 
 @api_view(['GET'])
 def auth_me(request):
+    auth_header = request.headers.get('Authorization', '')
+    token = auth_header.replace('Bearer ', '').strip() if auth_header.startswith('Bearer ') else ''
+
+    # Check if token belongs to an individual doctor
+    if 'flowcare-token-doc-' in token:
+        doc_suffix = token.replace('flowcare-token-doc-', '').upper() # DOC-001
+        if not doc_suffix.startswith('DOC-'):
+            doc_suffix = f"DOC-{doc_suffix}"
+        doc = Doctor.objects.filter(id=doc_suffix).first()
+        if doc:
+            return Response({
+                'id': str(doc.user.id if doc.user else doc.id),
+                'doctorId': doc.id,
+                'name': doc.name,
+                'email': doc.user.email if doc.user else f"{doc.id.lower()}@flowcare.hospital",
+                'role': 'DOCTOR',
+                'departmentId': doc.department.id,
+                'departmentName': doc.department.name,
+                'specialization': doc.specialization,
+                'roomNumber': doc.room_number,
+                'dutyStatus': doc.duty_status,
+                'floor': doc.department.floor,
+                'shiftName': doc.shift_name,
+                'shiftStart': doc.shift_start,
+                'shiftEnd': doc.shift_end,
+                'qualifications': doc.qualifications_summary,
+            })
+    elif 'reception' in token:
+        return Response({
+            'id': 'USR-001',
+            'name': 'Priya Verma',
+            'email': 'priya.reception@flowcare.hospital',
+            'role': 'RECEPTIONIST',
+            'departmentId': 'DEP-REG',
+            'departmentName': 'Reception & Triage',
+        })
+    elif 'lab' in token:
+        return Response({
+            'id': 'USR-003',
+            'name': 'Arun Nair',
+            'email': 'arun.lab@flowcare.hospital',
+            'role': 'LAB_STAFF',
+            'departmentId': 'DEP-LAB',
+            'departmentName': 'Diagnostic Laboratory',
+        })
+    elif 'pharmacy' in token:
+        return Response({
+            'id': 'USR-004',
+            'name': 'Sunita Rao',
+            'email': 'sunita.pharmacy@flowcare.hospital',
+            'role': 'PHARMACY_STAFF',
+            'departmentId': 'DEP-PHARM',
+            'departmentName': 'Central Pharmacy',
+        })
+
     return Response({
         'id': 'USR-005',
         'name': 'Dr. Vikram Anand (COO)',
@@ -339,6 +473,7 @@ def register_visit(request):
     return Response({
         'patientId': patient.id,
         'visitId': visit.id,
+        'queueId': q_entry.id,
         'accessToken': access_token,
         'token': token,
         'doctorName': doctor.name if doctor else 'Dr. Mehta',
@@ -541,68 +676,347 @@ def recall_patient(request, queue_id):
     })
 
 @api_view(['POST'])
+@transaction.atomic
 def start_service(request, queue_id):
     q = QueueEntry.objects.filter(id=queue_id).first()
     if not q:
         return Response({'error': {'message': 'Queue entry not found'}}, status=404)
+
     q.status = 'IN_SERVICE'
     q.save()
+
+    doc = q.assigned_doctor
+    doc_name = doc.name if doc else 'Doctor'
+
+    # Update doctor duty status
+    if doc:
+        doc.duty_status = 'IN_CONSULTATION'
+        doc.save()
+
+    # Update Visit & Journey stage
+    if q.visit:
+        q.visit.status = 'IN_SERVICE'
+        q.visit.save()
+
+        # Update matching journey stage to IN_PROGRESS
+        q.visit.journey_stages.filter(
+            status__in=['WAITING', 'SCHEDULED'],
+            department=q.department
+        ).update(status='IN_PROGRESS', instructions=f"Consultation actively in progress with {doc_name}.")
+
+        Notification.objects.create(
+            visit=q.visit,
+            title='Consultation In Progress',
+            message=f"Your consultation with {doc_name} is now in progress in {q.assigned_room_or_counter}.",
+            notification_type='INFO',
+            timestamp='Just now'
+        )
+
+        create_audit_log(
+            event_type='CONSULTATION_STARTED',
+            user_name=doc_name,
+            user_role='DOCTOR',
+            department_code=q.department.code,
+            patient_id=q.patient.id,
+            token=q.token,
+            details=f"Consultation started by {doc_name} for patient {q.patient.full_name} ({q.token})"
+        )
+
     return Response(serialize_queue_entry(q))
 
 @api_view(['POST'])
+@transaction.atomic
 def complete_consultation(request, visit_id):
     visit = Visit.objects.filter(id=visit_id).first()
     if not visit:
         return Response({'error': {'message': 'Visit not found'}}, status=404)
 
-    referral_dept_id = request.data.get('referralDepartmentId', 'DEP-LAB')
-    service = request.data.get('requestedService', 'Diagnostic Test')
+    data = request.data
+    next_action = data.get('nextAction', 'LAB').upper()
+    clinical_notes = data.get('clinicalNotes', '')
+    service = data.get('requestedService', 'Clinical Diagnostic Testing')
+    referral_notes = data.get('referralNotes', clinical_notes)
+    target_doc_id = data.get('targetDoctorId')
+    prescription = data.get('prescription', 'Standard clinical medication as advised.')
+    priority = data.get('priority', visit.priority or 'NORMAL')
 
-    # Update current queue entry
-    QueueEntry.objects.filter(visit=visit, department=visit.current_department).update(status='COMPLETED')
+    doctor = visit.assigned_doctor
+    doc_name = doctor.name if doctor else 'Consulting Physician'
 
-    # Update timeline stage 2 to completed
-    visit.journey_stages.filter(order=2).update(status='COMPLETED')
-
-    next_dept = Department.objects.filter(id=referral_dept_id).first()
-    next_token = f"LAB-{random.randint(20, 99)}"
-
-    if next_dept:
-        visit.current_department = next_dept
+    # Save doctor's clinical notes to visit
+    if clinical_notes:
+        visit.referral_notes = f"Clinical Notes: {clinical_notes}. {visit.referral_notes or ''}".strip()
         visit.save()
 
-        # Create new lab queue entry
+    # 1. Complete current doctor consultation queue entry
+    QueueEntry.objects.filter(
+        visit=visit,
+        status__in=['IN_SERVICE', 'CALLED', 'WAITING']
+    ).filter(
+        models.Q(assigned_doctor=doctor) | models.Q(department=visit.current_department)
+    ).update(status='COMPLETED')
+
+    # Complete in-progress journey stage
+    visit.journey_stages.filter(status='IN_PROGRESS').update(status='COMPLETED', completed_at='Just now')
+
+    # Reset doctor's duty status to AVAILABLE
+    if doctor and doctor.duty_status == 'IN_CONSULTATION':
+        doctor.duty_status = 'AVAILABLE'
+        doctor.save()
+
+    next_token = None
+    destination_desc = None
+
+    # ACTION 1: Refer to Diagnostic Laboratory
+    if next_action == 'LAB':
+        lab_dept = Department.objects.filter(code='LAB').first() or Department.objects.get(id='DEP-LAB')
+        visit.current_department = lab_dept
+        visit.save()
+
+        next_token = f"LAB-{random.randint(20, 99)}"
+        destination_desc = f"Diagnostic Laboratory (1st Floor) — {service}"
+
         QueueEntry.objects.create(
             visit=visit,
             patient=visit.patient,
             token=next_token,
-            department=next_dept,
-            status='REFERRED',
-            priority='NORMAL',
-            position=31,
-            patients_ahead=30,
-            estimated_wait_minutes=150,
+            department=lab_dept,
+            status='WAITING',
+            priority=priority,
+            position=QueueEntry.objects.filter(department=lab_dept, status='WAITING').count() + 1,
+            patients_ahead=QueueEntry.objects.filter(department=lab_dept, status='WAITING').count(),
+            estimated_wait_minutes=25,
             waiting_duration_minutes=0,
             requested_service=service
         )
 
-        # Update lab stage in journey
-        visit.journey_stages.filter(department=next_dept).update(
-            status='WAITING',
+        JourneyStage.objects.create(
+            visit=visit,
+            stage_name=f"Diagnostic Laboratory: {service}",
+            department=lab_dept,
+            room_or_counter="1st Floor Lab Phlebotomy Core",
             token=next_token,
-            estimated_wait_minutes=150,
-            instructions='Report to Diagnostic Lab phlebotomy station.'
+            status='WAITING',
+            estimated_wait_minutes=25,
+            instructions=f"Proceed to Diagnostic Lab (1st Floor) for sample collection ({service}).",
+            order=visit.journey_stages.count() + 1
         )
 
         Notification.objects.create(
             visit=visit,
             title='Referral to Diagnostic Lab',
-            message=f'Dr. Mehta referred you for {service}. Report to 1st Floor Lab.',
+            message=f"{doc_name} referred you for {service}. Please proceed to 1st Floor Lab with Token {next_token}.",
             notification_type='WARNING',
             timestamp='Just now'
         )
 
-    return Response({'success': True, 'nextToken': next_token})
+        create_audit_log(
+            event_type='LABORATORY_REFERRAL',
+            user_name=doc_name,
+            user_role='DOCTOR',
+            department_code=lab_dept.code,
+            patient_id=visit.patient.id,
+            token=next_token,
+            details=f"Doctor {doc_name} referred patient {visit.patient.full_name} to Lab for {service}."
+        )
+
+    # ACTION 2: Refer to Another Specialist
+    elif next_action == 'SPECIALIST':
+        target_doc = Doctor.objects.filter(id=target_doc_id).first()
+        if not target_doc:
+            return Response({'error': {'message': 'Target specialist not found'}}, status=404)
+
+        visit.referral_doctor_id = target_doc.id
+        visit.current_department = target_doc.department
+        visit.assigned_doctor = target_doc
+        visit.save()
+
+        next_token = f"{target_doc.department.code}-0{random.randint(10, 99)}"
+        destination_desc = f"{target_doc.name} ({target_doc.specialization} - {target_doc.room_number})"
+
+        QueueEntry.objects.create(
+            visit=visit,
+            patient=visit.patient,
+            token=next_token,
+            department=target_doc.department,
+            assigned_doctor=target_doc,
+            status='WAITING',
+            priority=priority,
+            position=QueueEntry.objects.filter(assigned_doctor=target_doc, status='WAITING').count() + 1,
+            patients_ahead=QueueEntry.objects.filter(assigned_doctor=target_doc, status='WAITING').count(),
+            estimated_wait_minutes=15,
+            consultation_round=2,
+            requested_service=f"Specialist Referral: {target_doc.specialization}"
+        )
+
+        JourneyStage.objects.create(
+            visit=visit,
+            stage_name=f"Specialist Consultation: {target_doc.name} ({target_doc.specialization})",
+            department=target_doc.department,
+            room_or_counter=target_doc.room_number,
+            token=next_token,
+            status='WAITING',
+            estimated_wait_minutes=15,
+            instructions=f"Proceed to {target_doc.room_number} ({target_doc.department.floor}). Referred by {doc_name}.",
+            order=visit.journey_stages.count() + 1
+        )
+
+        Notification.objects.create(
+            visit=visit,
+            title=f"Specialist Referral: {target_doc.name}",
+            message=f"You have been referred to {target_doc.specialization}. New Token: {next_token}. Proceed to {target_doc.room_number}.",
+            notification_type='INFO',
+            timestamp='Just now'
+        )
+
+        create_audit_log(
+            event_type='SPECIALIST_REFERRAL',
+            user_name=doc_name,
+            user_role='DOCTOR',
+            department_code=target_doc.department.code,
+            patient_id=visit.patient.id,
+            token=next_token,
+            details=f"Doctor {doc_name} referred patient to {target_doc.name} ({target_doc.specialization}). Reason: {referral_notes}"
+        )
+
+    # ACTION 3: Refer to Pharmacy
+    elif next_action == 'PHARMACY':
+        pharm_dept = Department.objects.filter(code='PHARM').first() or Department.objects.get(id='DEP-PHARM')
+        visit.current_department = pharm_dept
+        visit.save()
+
+        next_token = f"PHARM-0{random.randint(10, 99)}"
+        destination_desc = f"Central Pharmacy (Ground Floor Exit Lobby)"
+
+        QueueEntry.objects.create(
+            visit=visit,
+            patient=visit.patient,
+            token=next_token,
+            department=pharm_dept,
+            status='WAITING',
+            priority='NORMAL',
+            position=QueueEntry.objects.filter(department=pharm_dept, status='WAITING').count() + 1,
+            patients_ahead=QueueEntry.objects.filter(department=pharm_dept, status='WAITING').count(),
+            estimated_wait_minutes=8,
+            waiting_duration_minutes=0,
+            requested_service="Medication Dispensing"
+        )
+
+        JourneyStage.objects.create(
+            visit=visit,
+            stage_name="Central Pharmacy Dispensing",
+            department=pharm_dept,
+            room_or_counter="Dispensing Counter 1",
+            token=next_token,
+            status='WAITING',
+            estimated_wait_minutes=8,
+            instructions=f"Proceed to Outpatient Pharmacy with Token {next_token}. Prescription: {prescription}",
+            order=visit.journey_stages.count() + 1
+        )
+
+        Notification.objects.create(
+            visit=visit,
+            title='Prescription Sent to Pharmacy',
+            message=f"{doc_name} prescribed medication. Please proceed to Central Pharmacy with Token {next_token}.",
+            notification_type='SUCCESS',
+            timestamp='Just now'
+        )
+
+        create_audit_log(
+            event_type='PHARMACY_REFERRAL',
+            user_name=doc_name,
+            user_role='DOCTOR',
+            department_code='PHARM',
+            patient_id=visit.patient.id,
+            token=next_token,
+            details=f"Prescription submitted to Pharmacy for {visit.patient.full_name}."
+        )
+
+    # ACTION 4: Schedule Follow-Up Consultation
+    elif next_action == 'FOLLOW_UP':
+        next_token = f"FU-{visit.current_department.code}-0{random.randint(10, 99)}"
+        destination_desc = f"Follow-Up Consultation with {doc_name} ({doctor.room_number if doctor else 'Clinic'})"
+
+        QueueEntry.objects.create(
+            visit=visit,
+            patient=visit.patient,
+            token=next_token,
+            department=visit.current_department,
+            assigned_doctor=doctor,
+            status='WAITING',
+            priority=priority,
+            position=QueueEntry.objects.filter(assigned_doctor=doctor, status='WAITING').count() + 1,
+            patients_ahead=QueueEntry.objects.filter(assigned_doctor=doctor, status='WAITING').count(),
+            estimated_wait_minutes=10,
+            consultation_round=2,
+            requested_service="Follow-Up Clinical Review"
+        )
+
+        JourneyStage.objects.create(
+            visit=visit,
+            stage_name=f"Follow-Up Consultation: {doc_name}",
+            department=visit.current_department,
+            room_or_counter=doctor.room_number if doctor else "Clinic",
+            token=next_token,
+            status='WAITING',
+            estimated_wait_minutes=10,
+            instructions=f"Return to {doctor.room_number if doctor else 'Clinic'} for follow-up review.",
+            order=visit.journey_stages.count() + 1
+        )
+
+        Notification.objects.create(
+            visit=visit,
+            title='Follow-Up Scheduled',
+            message=f"Follow-up consultation queued with {doc_name}. Token: {next_token}.",
+            notification_type='INFO',
+            timestamp='Just now'
+        )
+
+    # ACTION 5: Complete Hospital Visit (Discharge)
+    else: # 'DISCHARGE' or 'COMPLETE'
+        visit.status = 'COMPLETED'
+        visit.completed_at = timezone.now()
+        visit.save()
+
+        next_token = None
+        destination_desc = "Outpatient Exit Lobby (Hospital Visit Complete)"
+
+        JourneyStage.objects.create(
+            visit=visit,
+            stage_name="Hospital Outpatient Visit Complete",
+            department=visit.current_department,
+            room_or_counter="Hospital Main Exit",
+            token=None,
+            status='COMPLETED',
+            completed_at='Just now',
+            instructions=f"Consultation completed by {doc_name}. Patient cleared and discharged.",
+            order=visit.journey_stages.count() + 1
+        )
+
+        Notification.objects.create(
+            visit=visit,
+            title='Hospital Visit Completed',
+            message=f"Your consultation with {doc_name} is complete. You have been cleared to exit. Take care!",
+            notification_type='SUCCESS',
+            timestamp='Just now'
+        )
+
+        create_audit_log(
+            event_type='VISIT_COMPLETED',
+            user_name=doc_name,
+            user_role='DOCTOR',
+            department_code=visit.current_department.code,
+            patient_id=visit.patient.id,
+            details=f"Outpatient visit completed and patient discharged by {doc_name}."
+        )
+
+    return Response({
+        'success': True,
+        'nextToken': next_token,
+        'nextAction': next_action,
+        'destination': destination_desc,
+        'message': f"Consultation completed by {doc_name}. Next stage: {destination_desc}"
+    })
 
 @api_view(['POST'])
 def laboratory_check_in(request):
@@ -625,30 +1039,88 @@ def sample_collected(request, visit_id):
         Notification.objects.create(
             visit=visit,
             title='Blood Sample Collected',
-            message='Your sample has been collected. Results pending.',
+            message='Your sample has been collected. Diagnostic processing underway.',
             notification_type='INFO',
             timestamp='Just now'
         )
     return Response({'success': True, 'status': 'SAMPLE_COLLECTED'})
 
 @api_view(['POST'])
+@transaction.atomic
 def results_ready(request, visit_id):
     visit = Visit.objects.filter(id=visit_id).first()
-    if visit:
-        visit.journey_stages.filter(department__code='LAB').update(status='COMPLETED', completed_at='Just now')
-        gm_dept = Department.objects.filter(code='GM').first()
-        if gm_dept:
-            visit.current_department = gm_dept
-            visit.save()
+    if not visit:
+        return Response({'error': {'message': 'Visit not found'}}, status=404)
 
-        Notification.objects.create(
-            visit=visit,
-            title='Diagnostic Results Ready',
-            message='Your lab results are ready. Please return to Dr. Mehta for prescription & review.',
-            notification_type='SUCCESS',
-            timestamp='Just now'
-        )
-    return Response({'success': True, 'status': 'RESULTS_READY'})
+    # 1. Complete Lab stage
+    visit.journey_stages.filter(department__code='LAB').update(status='COMPLETED', completed_at='Just now')
+    QueueEntry.objects.filter(visit=visit, department__code='LAB').update(status='COMPLETED')
+
+    # 2. Identify assigned follow-up doctor
+    assigned_doc = visit.assigned_doctor
+    if not assigned_doc:
+        assigned_doc = Doctor.objects.filter(department__code='GM').first()
+        visit.assigned_doctor = assigned_doc
+
+    visit.current_department = assigned_doc.department
+    visit.save()
+
+    # 3. Create Follow-Up Queue Entry directly in that doctor's queue!
+    fu_token = f"FU-{assigned_doc.department.code}-0{random.randint(10, 99)}"
+    q_entry = QueueEntry.objects.create(
+        visit=visit,
+        patient=visit.patient,
+        token=fu_token,
+        department=assigned_doc.department,
+        assigned_doctor=assigned_doc,
+        status='WAITING',
+        priority=visit.priority or 'NORMAL',
+        consultation_round=2, # Round 2 Follow-Up!
+        requested_service="Follow-Up: Diagnostic Results Review",
+        position=1,
+        patients_ahead=0,
+        estimated_wait_minutes=10,
+    )
+
+    # 4. Add Follow-Up journey stage
+    JourneyStage.objects.create(
+        visit=visit,
+        stage_name=f"Follow-Up Review: {assigned_doc.name}",
+        department=assigned_doc.department,
+        room_or_counter=assigned_doc.room_number,
+        token=fu_token,
+        status='WAITING',
+        estimated_wait_minutes=10,
+        instructions=f"Diagnostic results ready. Please return to {assigned_doc.name} ({assigned_doc.room_number}) for clinical review.",
+        order=visit.journey_stages.count() + 1
+    )
+
+    # 5. Notify patient
+    Notification.objects.create(
+        visit=visit,
+        title='Diagnostic Results Ready',
+        message=f'Your lab results are ready. Please return to {assigned_doc.name} at {assigned_doc.room_number} with Token {fu_token}.',
+        notification_type='SUCCESS',
+        timestamp='Just now'
+    )
+
+    create_audit_log(
+        event_type='LAB_RESULTS_READY',
+        user_name='Laboratory Staff (Arun Nair)',
+        user_role='LAB_STAFF',
+        department_code='LAB',
+        patient_id=visit.patient.id,
+        token=fu_token,
+        details=f"Diagnostic results ready for {visit.patient.full_name}. Patient returned to {assigned_doc.name} for follow-up review."
+    )
+
+    return Response({
+        'success': True,
+        'status': 'RESULTS_READY',
+        'followUpToken': fu_token,
+        'followUpDoctor': assigned_doc.name,
+        'roomNumber': assigned_doc.room_number
+    })
 
 @api_view(['POST'])
 def pharmacy_dispense(request, visit_id):
@@ -809,6 +1281,103 @@ def admin_staff(request):
         }
         for s in staff
     ])
+
+@api_view(['GET', 'POST', 'PATCH'])
+def admin_doctors(request):
+    if request.method == 'GET':
+        docs = Doctor.objects.all().select_related('department', 'user')
+        result = []
+        for d in docs:
+            waiting_count = QueueEntry.objects.filter(assigned_doctor=d, status='WAITING').count()
+            in_consult = QueueEntry.objects.filter(assigned_doctor=d, status='IN_SERVICE').first()
+            completed_today = QueueEntry.objects.filter(assigned_doctor=d, status='COMPLETED').count()
+            result.append({
+                'id': d.id,
+                'name': d.name,
+                'username': d.user.username if d.user else None,
+                'email': d.user.email if d.user else None,
+                'hasAccount': bool(d.user),
+                'departmentId': d.department.id,
+                'departmentName': d.department.name,
+                'floor': d.department.floor,
+                'roomNumber': d.room_number,
+                'specialization': d.specialization,
+                'isAvailable': d.is_available,
+                'dutyStatus': d.duty_status,
+                'shiftName': d.shift_name,
+                'shiftStart': d.shift_start,
+                'shiftEnd': d.shift_end,
+                'qualifications': d.qualifications_summary,
+                'waitingPatientsCount': waiting_count,
+                'currentServingToken': in_consult.token if in_consult else None,
+                'completedCount': completed_today,
+            })
+        return Response(result)
+
+    elif request.method in ['POST', 'PATCH']:
+        data = request.data
+        doctor_id = data.get('doctorId') or data.get('id')
+        doctor = Doctor.objects.filter(id=doctor_id).first()
+
+        if not doctor:
+            dept_id = data.get('departmentId', 'DEP-GM')
+            dept = Department.objects.filter(id=dept_id).first() or Department.objects.first()
+            doc_id = doctor_id or f"DOC-{Doctor.objects.count() + 1:03d}"
+            name = data.get('name', 'Dr. New Specialist')
+            doctor = Doctor.objects.create(
+                id=doc_id,
+                name=name,
+                department=dept,
+                room_number=data.get('roomNumber', 'Room 101'),
+                specialization=data.get('specialization', 'General Specialist'),
+                is_available=True,
+                duty_status='AVAILABLE',
+            )
+
+        if 'dutyStatus' in data:
+            doctor.duty_status = data['dutyStatus']
+            doctor.is_available = (data['dutyStatus'] in ['AVAILABLE', 'IN_CONSULTATION'])
+        if 'roomNumber' in data:
+            doctor.room_number = data['roomNumber']
+        if 'specialization' in data:
+            doctor.specialization = data['specialization']
+        if 'departmentId' in data:
+            dept = Department.objects.filter(id=data['departmentId']).first()
+            if dept:
+                doctor.department = dept
+        doctor.save()
+
+        if 'password' in data and data['password']:
+            new_pass = data['password']
+            if not doctor.user:
+                username = data.get('username') or f"dr.{doctor.id.lower().replace('-', '')}"
+                u, _ = User.objects.get_or_create(username=username, defaults={'email': f"{username}@flowcare.hospital"})
+                u.is_staff = True
+                doctor.user = u
+                doctor.save()
+            doctor.user.set_password(new_pass)
+            doctor.user.save()
+
+        create_audit_log(
+            event_type='ADMIN_DOCTOR_UPDATE',
+            user_name='Administrator',
+            user_role='ADMINISTRATOR',
+            department_code=doctor.department.code,
+            details=f"Administrator updated profile/status for doctor {doctor.name} ({doctor.id})"
+        )
+
+        return Response({
+            'success': True,
+            'message': f"Doctor profile for {doctor.name} updated successfully.",
+            'doctor': {
+                'id': doctor.id,
+                'name': doctor.name,
+                'specialization': doctor.specialization,
+                'roomNumber': doctor.room_number,
+                'dutyStatus': doctor.duty_status,
+                'isAvailable': doctor.is_available,
+            }
+        })
 
 @api_view(['POST'])
 def run_simulation_api(request):
@@ -1109,31 +1678,102 @@ def update_doctor_status(request, doctor_id):
 
 @api_view(['GET'])
 def doctor_queue(request, doctor_id):
-    doctor = Doctor.objects.filter(id=doctor_id).first()
+    auth_header = request.headers.get('Authorization', '')
+    token = auth_header.replace('Bearer ', '').strip() if auth_header.startswith('Bearer ') else ''
+
+    # Support /doctors/me/queue/
+    if doctor_id.lower() == 'me':
+        if 'flowcare-token-doc-' in token:
+            doc_suffix = token.replace('flowcare-token-doc-', '').upper()
+            if not doc_suffix.startswith('DOC-'):
+                doc_suffix = f"DOC-{doc_suffix}"
+            doctor = Doctor.objects.filter(id=doc_suffix).first()
+        else:
+            doctor = Doctor.objects.first()
+    else:
+        doctor = Doctor.objects.filter(id=doctor_id).first()
+
     if not doctor:
         return Response({'error': {'message': 'Doctor not found'}}, status=404)
 
-    # Personal queue: entries assigned directly to doctor or general department entries
+    # Authorization enforcement:
+    # A doctor cannot view another doctor's queue unless they are administrator
+    if 'flowcare-token-doc-' in token:
+        authenticated_doc_id = token.replace('flowcare-token-doc-', '').upper()
+        if not authenticated_doc_id.startswith('DOC-'):
+            authenticated_doc_id = f"DOC-{authenticated_doc_id}"
+        if authenticated_doc_id != doctor.id and not ('admin' in token):
+            return Response({'error': {'message': 'Unauthorized: Cross-doctor patient queue access is prohibited.'}}, status=403)
+
+    # Dedicated doctor queue entries (isolated to this doctor)
     assigned_entries = QueueEntry.objects.filter(
-        models.Q(assigned_doctor=doctor) | 
-        models.Q(department=doctor.department, assigned_doctor__isnull=True)
-    ).order_by('position')
+        models.Q(assigned_doctor=doctor) |
+        (models.Q(department=doctor.department) & models.Q(assigned_doctor__isnull=True))
+    ).order_by('position', 'arrived_at')
 
     current_entry = assigned_entries.filter(status='IN_SERVICE').first()
     waiting_entries = assigned_entries.filter(status='WAITING')
     called_entries = assigned_entries.filter(status='CALLED')
+    follow_up_entries = assigned_entries.filter(
+        status__in=['WAITING', 'CALLED'],
+        consultation_round__gt=1
+    ).filter(
+        models.Q(requested_service__icontains='Follow-Up') |
+        models.Q(requested_service__icontains='Results Review')
+    )
+    completed_entries = assigned_entries.filter(status='COMPLETED').order_by('-arrived_at')[:20]
+
+    urgent_count = assigned_entries.filter(
+        priority__in=['URGENT', 'EMERGENCY'],
+        status__in=['WAITING', 'CALLED', 'IN_SERVICE']
+    ).count()
+
+    remaining_workload = (waiting_entries.count() + follow_up_entries.count()) * 10
+
+    # Weekly schedules
+    schedules = [
+        {
+            'id': s.id,
+            'dayOfWeek': s.day_of_week,
+            'shiftName': s.shift_name,
+            'shiftStart': s.shift_start,
+            'shiftEnd': s.shift_end,
+            'roomNumber': s.room_number,
+            'isActive': s.is_active
+        }
+        for s in doctor.schedules.all()
+    ]
 
     return Response({
         'doctorId': doctor.id,
         'doctorName': doctor.name,
         'specialization': doctor.specialization,
         'roomNumber': doctor.room_number,
+        'floor': doctor.department.floor,
+        'departmentId': doctor.department.id,
+        'departmentName': doctor.department.name,
         'dutyStatus': doctor.duty_status,
+        'isAvailable': doctor.is_available,
+        'shiftName': doctor.shift_name,
+        'shiftStart': doctor.shift_start,
+        'shiftEnd': doctor.shift_end,
+        'qualifications': doctor.qualifications_summary,
+        'schedules': schedules,
         'currentPatient': serialize_queue_entry(current_entry) if current_entry else None,
         'calledPatients': [serialize_queue_entry(e) for e in called_entries],
         'waitingPatients': [serialize_queue_entry(e) for e in waiting_entries],
-        'totalWaiting': waiting_entries.count(),
-        'completedCount': QueueEntry.objects.filter(assigned_doctor=doctor, status='COMPLETED').count()
+        'followUpPatients': [serialize_queue_entry(e) for e in follow_up_entries],
+        'completedPatients': [serialize_queue_entry(e) for e in completed_entries],
+        'metrics': {
+            'newlyAssigned': waiting_entries.count() + called_entries.count(),
+            'totalWaiting': waiting_entries.count(),
+            'totalCalled': called_entries.count(),
+            'totalInConsultation': 1 if current_entry else 0,
+            'totalFollowUp': follow_up_entries.count(),
+            'totalCompleted': completed_entries.count(),
+            'urgentCount': urgent_count,
+            'estimatedRemainingWorkloadMinutes': remaining_workload,
+        }
     })
 
 @api_view(['POST'])

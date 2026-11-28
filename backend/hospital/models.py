@@ -1,4 +1,5 @@
 from django.db import models
+from django.contrib.auth.models import User
 import uuid
 
 class Department(models.Model):
@@ -17,6 +18,7 @@ class Department(models.Model):
 
 class Doctor(models.Model):
     id = models.CharField(max_length=32, primary_key=True) # DOC-001
+    user = models.OneToOneField(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='doctor_profile')
     name = models.CharField(max_length=128)
     department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='doctors')
     room_number = models.CharField(max_length=64)
@@ -61,6 +63,7 @@ class ServiceCounter(models.Model):
 
 class Staff(models.Model):
     id = models.CharField(max_length=32, primary_key=True) # STF-011
+    user = models.OneToOneField(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='staff_profile')
     name = models.CharField(max_length=128)
     role = models.CharField(max_length=64) # RECEPTIONIST, DOCTOR, LAB_STAFF, PHARMACY_STAFF, ADMINISTRATOR
     department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True)

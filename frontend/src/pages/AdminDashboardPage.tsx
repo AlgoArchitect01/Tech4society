@@ -23,7 +23,8 @@ import {
   Zap,
   Sparkles,
   Filter,
-  Search
+  Search,
+  ExternalLink
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -353,14 +354,22 @@ export const AdminDashboardPage: React.FC = () => {
                 <span>Hospital Multi-Specialist Roster & Duty Scheduling</span>
               </h2>
               <p className="text-xs text-clinical-secondary mt-0.5">
-                15 Doctors across 8 clinical specialties. Manage active duty states, consultation queues, and shift assignments.
+                {doctorRoster.length} Doctors across all clinical specialties. Every doctor has an individual authenticated user account, assigned consultation room, duty schedule, and dedicated queue.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500">Available:</span>
-              <span className="text-xs font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full">
-                {doctorRoster.filter((d: any) => d.dutyStatus === 'AVAILABLE').length} Active
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full">
+                {doctorRoster.filter((d: any) => d.dutyStatus === 'AVAILABLE').length} Available
+              </span>
+              <span className="text-xs font-bold px-2.5 py-1 bg-blue-100 text-blue-800 rounded-full">
+                {doctorRoster.filter((d: any) => d.dutyStatus === 'IN_CONSULTATION').length} In Consultation
+              </span>
+              <span className="text-xs font-bold px-2.5 py-1 bg-amber-100 text-amber-800 rounded-full">
+                {doctorRoster.filter((d: any) => d.dutyStatus === 'ON_BREAK').length} On Break
+              </span>
+              <span className="text-xs font-bold px-2.5 py-1 bg-slate-200 text-slate-700 rounded-full">
+                {doctorRoster.filter((d: any) => d.dutyStatus === 'OFF_DUTY').length} Off Duty
               </span>
             </div>
           </div>
@@ -407,12 +416,23 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
 
                 <div className="mt-4 pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
-                  <span className="text-slate-500">
-                    Waiting: <span className="font-bold text-slate-800">{doc.waitingPatientsCount || 0}</span>
-                  </span>
-                  <span className="font-bold text-clinical-teal">
-                    Max: {doc.maxDailyPatients} pts/day
-                  </span>
+                  <div>
+                    <span className="text-slate-500">
+                      Waiting: <span className="font-bold text-slate-800">{doc.waitingPatientsCount || 0}</span>
+                    </span>
+                    <span className="text-[10px] text-slate-400 block font-mono">
+                      User: {doc.username || `dr.${doc.id.toLowerCase().replace('-', '')}`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => navigate('/doctor')}
+                      className="px-2 py-1 bg-blue-50 text-clinical-blue hover:bg-blue-100 font-bold rounded text-[11px] flex items-center gap-1"
+                    >
+                      <span>Workstation</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

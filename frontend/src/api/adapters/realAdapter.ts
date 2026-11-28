@@ -137,6 +137,16 @@ export class RealFlowCareApi implements FlowCareApiService {
     return res.data;
   }
 
+  async getAdminDoctors(): Promise<any[]> {
+    const res = await apiClient.get('/admin/doctors/');
+    return res.data;
+  }
+
+  async updateAdminDoctor(payload: any): Promise<any> {
+    const res = await apiClient.post('/admin/doctors/', payload);
+    return res.data;
+  }
+
   async runSimulation(input: SimulationInput): Promise<SimulationResult> {
     const res = await apiClient.post('/simulations/run/', input);
     return res.data;
