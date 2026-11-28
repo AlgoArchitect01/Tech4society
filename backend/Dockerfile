@@ -2,6 +2,7 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV PORT=8000
 
 WORKDIR /app
 
@@ -10,17 +11,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Install python dependencies
-RUN pip install --no-cache-dir \
-    django==6.1.3 \
-    djangorestframework==3.18.3 \
-    django-cors-headers==4.9.0 \
-    simpy==4.1.2 \
-    numpy==2.5.5 \
-    pandas==3.1.1
+# Install python dependencies from requirements.txt
+COPY requirements.txt /app/
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
 
+# Copy backend application source
 COPY . /app/
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py migrate && python manage.py seed_demo && python manage.py runserver 0.0.0.0:8000"]
+# Bind dynamically to Render's $PORT (or 8000 locally) using production Gunicorn
+CMD ["sh", "-c", "python manage.py collectstatic --no-input && python manage.py migrate && python manage.py seed_demo_data && gunicorn flowcare_backend.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 2 --threads 4 --timeout 120"]
