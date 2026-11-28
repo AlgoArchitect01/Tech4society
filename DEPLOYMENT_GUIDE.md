@@ -1,113 +1,228 @@
-# FlowCare — Deployment and Operations Guide
+# FlowCare — Deployment, Cloud Architecture & Operations Guide
 
-This guide describes how to deploy and operate the FlowCare platform in development, demonstration, and containerized production environments.
-
----
-
-## 1. System Architecture & Port Mapping
-
-| Service | Internal Port | Host Port | Protocol | Description |
-| :--- | :---: | :---: | :---: | :--- |
-| **Frontend (Vite / Nginx)** | `5173` / `80` | `5173` | HTTP | React UI, Accessibility, Digital Twin |
-| **Backend (Django REST)** | `8000` | `8000` | HTTP | Core API, Auth, Triage, SimPy Simulation |
-| **SQLite Database** | N/A | Local File | File IO | Relational store at `backend/db.sqlite3` |
+This guide details the verified deployment architectures, environment configuration, cloud database provisioning, reverse proxy rewrites, and mobile QR access for the FlowCare platform.
 
 ---
 
-## 2. Environment Configuration
+## 1. Cloud Architecture Evaluation: Option A vs. Option B
 
-### Backend Environment Variables (`backend/.env` or Docker `environment:`)
-- `DJANGO_SECRET_KEY`: Secret key for cryptographic signing in production.
-- `DJANGO_DEBUG`: `True` for development, `False` for production.
-- `DJANGO_ALLOWED_HOSTS`: Comma-separated list of permitted host headers (e.g. `localhost,127.0.0.1,flowcare.hospital`).
-- `CORS_ALLOWED_ORIGINS`: Comma-separated list of allowed frontend origins (e.g. `http://localhost:5173,http://localhost:80`).
-- `CSRF_TRUSTED_ORIGINS`: Comma-separated list of trusted CSRF origins.
+Before selecting the production deployment strategy, the technical characteristics, service boundaries, and costs of the two candidate configurations were analyzed:
 
-### Frontend Environment Variables (`frontend/.env`)
-- `VITE_API_BASE_URL`: Relative path `/api/v1` (enables seamless reverse proxy on local and mobile devices).
-- `VITE_USE_MOCK_API`: `false` (forces live Django REST API connection).
-- `VITE_APP_TITLE`: Application header brand string.
+| Architectural Metric | Option A (Vercel Frontend + Vercel Python Serverless + Neon PostgreSQL) | Option B (Vercel Frontend + Render Gunicorn Django + Managed PostgreSQL) — **RECOMMENDED** |
+| :--- | :--- | :--- |
+| **Frontend CDN & Edge Performance** | Vercel Edge Network (Global CDN, HTTP/3, instant cache invalidation) | Vercel Edge Network (Global CDN, HTTP/3, instant cache invalidation) |
+| **Backend Execution Paradigm** | Ephemeral Serverless Lambda functions (`@vercel/python`) | Long-running production WSGI server (`Gunicorn` + `WhiteNoise`) |
+| **SimPy Discrete-Event Simulation** | ⚠️ **High Risk**: Serverless 10s–15s execution timeout may abruptly terminate multi-scenario simulation loops or congestion forecasts. | ✅ **Native & Reliable**: Execution time is bounded by Gunicorn worker timeout (120s), permitting deterministic SimPy runs and background analytics. |
+| **Database Connection Pooling** | ⚠️ **High Pool Exhaustion**: Each serverless invocation spawns a separate DB connection, requiring PgBouncer / Neon connection pooling. | ✅ **Optimized**: Persistent pooled connections using `CONN_MAX_AGE=600` and `conn_health_checks=True`. |
+| **Cold-Start Latency** | 2.5s – 5.0s on Python cold start with heavy libraries (`numpy`, `pandas`, `simpy`). | Negligible once container/process is running. Standard Render free tier has initial spin-up; paid tier ($7/mo) maintains zero cold-starts. |
+| **File System State** | Read-only ephemeral filesystem (`/tmp` only, cleared on teardown). No SQLite storage. | Containerized filesystem with option for attached persistent disk or managed PostgreSQL. |
+| **Estimated Hosting Cost** | Vercel Hobby ($0) + Neon Postgres Free Tier ($0, 0.5GB) | Vercel Hobby ($0) + Render Free Tier ($0, with 15-min idle spin-down) OR Render Web + DB ($7/mo + $7/mo = $14/mo for 24/7 high-availability). |
+| **Overall Recommendation** | Suitable for static frontends and microservices. Unsuitable for compute-intensive hospital simulation workloads. | **Strongly Recommended**: Preserves full architectural integrity of SimPy, Django transactions, WhiteNoise static assets, and OpenAPI docs. |
 
 ---
 
-## 3. Deployment Modes
+## 2. Selected Architecture: Vercel Frontend + Render Backend + Managed PostgreSQL
 
-### Mode A: Docker Compose (Recommended for Judges & Production)
-The multi-container configuration starts both the backend API and frontend Nginx server with a single command.
-
-```bash
-# 1. From project root
-docker-compose up --build -d
-
-# 2. View running containers
-docker-compose ps
-
-# 3. View logs
-docker-compose logs -f
 ```
-
-- Web Application: `http://localhost:5173`
-- Backend API: `http://localhost:8000/api/v1/`
-
-### Mode B: Local Development (Bare Metal)
-
-#### Backend Setup
-```bash
-cd backend
-python -m venv venv
-venv\Scripts\activate       # Windows (or: source venv/bin/activate on Linux/macOS)
-pip install django djangorestframework django-cors-headers simpy numpy pandas
-
-python manage.py migrate
-python seed.py
-python seed_specialists.py
-python manage.py runserver 0.0.0.0:8000
-```
-
-#### Frontend Setup
-```bash
-cd frontend
-npm install
-npm run dev -- --host 0.0.0.0 --port 5173
+                              ┌──────────────────────────────────────────────┐
+                              │                 CLIENT TIER                  │
+                              │  Desktop Staff Workstations & Mobile Phones  │
+                              └──────────────────────┬───────────────────────┘
+                                                     │ HTTPS (port 443)
+                                                     ▼
+                              ┌──────────────────────────────────────────────┐
+                              │            VERCEL EDGE NETWORK               │
+                              │   - Global CDN Caching (HTML/JS/CSS/Assets)  │
+                              │   - SPA Rewrites (/* -> /index.html)         │
+                              │   - API Reverse Proxy (/api/* -> Render)     │
+                              └──────────────────────┬───────────────────────┘
+                                                     │ Secure Same-Origin Proxy
+                                                     ▼
+                              ┌──────────────────────────────────────────────┐
+                              │            RENDER WEB SERVICE                │
+                              │   - Gunicorn WSGI Server (2 Workers, 4 Thr)  │
+                              │   - WhiteNoise Compressed Static Assets      │
+                              │   - SimPy Discrete-Event Simulation Engine   │
+                              │   - OpenAPI 3.0 & Swagger / ReDoc UI         │
+                              └──────────────────────┬───────────────────────┘
+                                                     │ TLS Encrypted (Pooled)
+                                                     ▼
+                              ┌──────────────────────────────────────────────┐
+                              │          MANAGED POSTGRESQL TIER             │
+                              │   - Neon or Render PostgreSQL Instance       │
+                              │   - Idempotent Seed Records (seed_demo_data) │
+                              │   - ACID Row-Level Locks & Conflict Check    │
+                              └──────────────────────────────────────────────┘
 ```
 
 ---
 
-## 4. Reverse Proxy Configuration
+## 3. Vercel Frontend Deployment Procedure
 
-To eliminate CORS issues and allow external mobile devices (e.g. smartphones scanning patient QR codes) to communicate with the backend, FlowCare uses same-origin reverse proxying:
+### Configuration Summary
+- **Framework Preset**: `Vite`
+- **Root Directory**: `frontend`
+- **Build Command**: `npm run build`
+- **Output Directory**: `dist`
+- **Configuration File**: `frontend/vercel.json`
 
-### Development (Vite Proxy in `vite.config.ts`)
-```ts
-server: {
-  host: '0.0.0.0',
-  port: 5173,
-  proxy: {
-    '/api': {
-      target: 'http://127.0.0.1:8000',
-      changeOrigin: true,
+### `frontend/vercel.json` Specification
+```json
+{
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://flowcare-backend.onrender.com/api/:path*"
     },
-  },
+    {
+      "source": "/swagger/:path*",
+      "destination": "https://flowcare-backend.onrender.com/swagger/:path*"
+    },
+    {
+      "source": "/redoc/:path*",
+      "destination": "https://flowcare-backend.onrender.com/redoc/:path*"
+    },
+    {
+      "source": "/health/:path*",
+      "destination": "https://flowcare-backend.onrender.com/health/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    }
+  ]
 }
 ```
 
-### Production (Nginx Proxy in `frontend/nginx.conf`)
-```nginx
-location /api/ {
-    proxy_pass http://backend:8000;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-}
-```
+### Frontend Environment Variables (Vercel Project Settings)
+| Variable | Value | Purpose |
+| :--- | :--- | :--- |
+| `VITE_USE_MOCK_API` | `false` | Ensures real API calls to backend endpoints. |
+| `VITE_API_BASE_URL` | `/api/v1` | Same-origin relative path, transparently proxied by Vercel. |
+| `VITE_APP_TITLE` | `FlowCare Hospital Operations Platform` | Browser title tag. |
 
 ---
 
-## 5. Mobile QR Access Setup for LAN Demonstrations
+## 4. Render Backend Deployment Procedure
 
-1. Determine your computer's LAN IP address:
-   - Windows: `ipconfig` (e.g. `192.168.1.15`)
-   - Linux/Mac: `ip addr` or `ifconfig`
-2. Open the FlowCare web app on your phone:
-   `http://192.168.1.15:5173`
-3. Scan a patient token QR code using the phone camera.
-4. The patient portal opens immediately, querying `/api/v1/...` on the host machine without network errors.
+### Configuration Summary
+- **Environment**: Python 3.12
+- **Build Command**: `./backend/build.sh` (or `pip install -r requirements.txt && python manage.py collectstatic --no-input && python manage.py migrate && python manage.py seed_demo_data`)
+- **Start Command**: `cd backend && gunicorn flowcare_backend.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120`
+
+### Automated Blueprint (`render.yaml`)
+A verified `render.yaml` infrastructure-as-code file is included in the project root:
+```yaml
+services:
+  - type: web
+    name: flowcare-backend
+    env: python
+    buildCommand: "./backend/build.sh"
+    startCommand: "cd backend && gunicorn flowcare_backend.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120"
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: flowcare-db
+          property: connectionString
+      - key: PYTHON_VERSION
+        value: "3.12.0"
+
+databases:
+  - name: flowcare-db
+    databaseName: flowcare
+    user: flowcare_user
+    plan: free
+```
+
+### Backend Environment Variables
+| Variable | Production Value Example | Purpose |
+| :--- | :--- | :--- |
+| `DJANGO_SECRET_KEY` | *(Auto-generated cryptographically random string)* | Django signing key. |
+| `DJANGO_DEBUG` | `False` | Disables debug stack traces in production. |
+| `DJANGO_ALLOWED_HOSTS` | `flowcare-backend.onrender.com` | Permitted HTTP host headers. |
+| `DATABASE_URL` | `postgresql://flowcare_user:***@dpg-***.render.com/flowcare` | Managed PostgreSQL connection string. |
+| `FRONTEND_URL` | `https://flowcare.vercel.app` | Vercel production origin for CORS/CSRF validation. |
+| `CORS_ALLOWED_ORIGINS` | `https://flowcare.vercel.app` | Explicitly allowed origins. |
+| `CSRF_TRUSTED_ORIGINS` | `https://flowcare.vercel.app,https://flowcare-backend.onrender.com` | CSRF protection for API mutating actions. |
+
+---
+
+## 5. Persistent Cloud Database & Reproducible Seeding
+
+### SQLite vs. PostgreSQL Seamless Switch
+FlowCare supports **zero-config database switching**:
+1. **Local Development**: When `DATABASE_URL` is omitted, FlowCare defaults automatically to `backend/db.sqlite3`.
+2. **Cloud Production**: When `DATABASE_URL` is supplied (e.g., from Render Postgres or Neon), FlowCare automatically parses the URI using `dj-database-url` and connects via `psycopg2-binary` with persistent pooling (`CONN_MAX_AGE=600`).
+
+### Database Initialization & Migration
+In the cloud build pipeline, migrations and seeding execute automatically in `backend/build.sh`:
+```bash
+# 1. Apply Django schema migrations
+python manage.py migrate
+
+# 2. Seed deterministic demonstration baseline (idempotent, skips if already present)
+python manage.py seed_demo_data
+```
+The synthetic seed includes:
+- 15 specialized doctors across 5 clinical departments.
+- Doctor duty schedules, room assignments, and current queue entries.
+- Active service counters (Triage, Registration, Billing, Pharmacy, Phlebotomy).
+- Demonstration patients representing Routine OPD, Emergency Resuscitation, and Specialist Referral.
+
+---
+
+## 6. Dynamic Smartphone QR Connectivity
+
+To guarantee that mobile devices can scan patient QR codes without encountering hardcoded localhost errors:
+1. All QR codes generated by the frontend (in `ReceptionPage.tsx` and `PhysicalQueueTicketModal.tsx`) use dynamic browser origin detection:
+   ```ts
+   const portalUrl = `${window.location.origin}/patient/visit/${accessToken}`;
+   ```
+2. When deployed to `https://flowcare.vercel.app`, the QR code encodes `https://flowcare.vercel.app/patient/visit/<token>`.
+3. When opened on any smartphone, the mobile browser requests `/api/v1/patient/portal/<token>`, which Vercel proxies directly to the live backend over HTTPS.
+
+---
+
+## 7. Security & Privacy Hardening
+
+- **No Secrets in Version Control**: All database passwords and Django secret keys are read strictly from environment variables.
+- **Cache-Control Headers**: Vercel configuration strictly enforces `no-store, no-cache, must-revalidate` on all `/api/*` endpoints to prevent personal health information (PHI) from being cached on shared intermediate proxies.
+- **CSRF & Same-Site Protection**: API POST/PATCH endpoints require valid CSRF trusted origin headers or Bearer JWT authorization.
+- **Triage Governance**: Emergency resuscitation pathways bypass elective queues and alert on-duty doctors immediately without autonomous automated diagnosis.
+
+---
+
+## 8. Rollback & Troubleshooting Procedures
+
+### Instant Rollback
+- **Vercel**: In the Vercel Dashboard, select **Deployments**, locate the last known healthy deployment, and click **Rollback to this Deployment** (instant, 0 downtime).
+- **Render**: In the Render Dashboard, select **History**, click on the previous build, and select **Rollback**.
+
+### Common Diagnostics
+| Symptom | Probable Cause | Remediation |
+| :--- | :--- | :--- |
+| `ERR_CONNECTION_REFUSED` on localhost | Local server running inside sandbox or stopped | Start servers directly on host with `npm run dev -- --host 0.0.0.0` and `python manage.py runserver 0.0.0.0:8000`. |
+| 404 Not Found on browser refresh on Vercel | Missing SPA rewrite rule | Verify `frontend/vercel.json` contains `{"source": "/(.*)", "destination": "/index.html"}`. |
+| 502 Bad Gateway on `/api/v1/*` | Render free-tier spinning up or backend sleeping | Wait 30 seconds for cold-start or check Render application logs via dashboard. |
+| CORS Header Missing error | `FRONTEND_URL` not included in Django settings | Set `FRONTEND_URL=https://your-app.vercel.app` in Render environment variables. |

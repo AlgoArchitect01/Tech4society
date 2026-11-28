@@ -33,6 +33,8 @@ wheels/
 frontend/dist/
 frontend/dist-ssr/
 frontend/.vitest/
+staticfiles/
+backend/staticfiles/
 .eslintcache
 .cache/
 
