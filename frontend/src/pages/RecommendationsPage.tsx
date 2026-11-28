@@ -10,7 +10,8 @@ import {
   Sliders, 
   ArrowRight,
   ShieldCheck,
-  AlertTriangle
+  AlertTriangle,
+  BookmarkCheck
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -29,6 +30,23 @@ export const RecommendationsPage: React.FC = () => {
     mutationFn: (recId: string) => api.approveRecommendation(recId),
     onSuccess: (res) => {
       setFeedback(res.message);
+      queryClient.invalidateQueries({ queryKey: ['recommendations'] });
+      queryClient.invalidateQueries({ queryKey: ['departments'] });
+      queryClient.invalidateQueries({ queryKey: ['counters'] });
+      queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
+      queryClient.invalidateQueries({ queryKey: ['hospitalKPIs'] });
+    },
+  });
+
+  const approveAndSetDefaultMutation = useMutation({
+    mutationFn: async (recId: string) => {
+      const res = await api.approveRecommendation(recId);
+      await api.setDefaultCounterConfig();
+      return res;
+    },
+    onSuccess: () => {
+      setFeedback('Recommendation applied and crowd divided across active equipment. Saved as official default hospital operational baseline!');
+      localStorage.setItem('flowcare_default_baseline_set', 'true');
       queryClient.invalidateQueries({ queryKey: ['recommendations'] });
       queryClient.invalidateQueries({ queryKey: ['departments'] });
       queryClient.invalidateQueries({ queryKey: ['counters'] });
@@ -170,12 +188,21 @@ export const RecommendationsPage: React.FC = () => {
                         Reject
                       </button>
                       <button
+                        onClick={() => approveAndSetDefaultMutation.mutate(rec.id)}
+                        disabled={approveAndSetDefaultMutation.isPending || approveMutation.isPending}
+                        className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-clinical-white rounded-lg text-xs font-bold transition-colors shadow-subtle flex items-center gap-1.5"
+                        title="Activate counters and save as permanent default hospital baseline"
+                      >
+                        <BookmarkCheck className="w-3.5 h-3.5" />
+                        <span>{approveAndSetDefaultMutation.isPending ? 'Setting Default...' : 'Approve & Set as Default'}</span>
+                      </button>
+                      <button
                         onClick={() => approveMutation.mutate(rec.id)}
-                        disabled={approveMutation.isPending}
-                        className="px-4 py-1.5 bg-clinical-normal hover:bg-emerald-700 text-clinical-white rounded-lg text-xs font-bold transition-colors shadow-subtle flex items-center gap-1.5"
+                        disabled={approveMutation.isPending || approveAndSetDefaultMutation.isPending}
+                        className="px-3 py-1.5 bg-clinical-normal hover:bg-emerald-600 text-clinical-white rounded-lg text-xs font-semibold transition-colors shadow-subtle flex items-center gap-1.5"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{approveMutation.isPending ? 'Applying...' : 'Approve & Activate Counters'}</span>
+                        <span>{approveMutation.isPending ? 'Applying...' : 'Approve for Current Shift'}</span>
                       </button>
                     </>
                   )}

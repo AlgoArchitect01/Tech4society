@@ -832,6 +832,43 @@ class MockFlowCareApi implements FlowCareApiService {
     return [...this.serviceCounters];
   }
 
+  async toggleCounter(counterId: string, isActive: boolean, setAsDefault = false): Promise<{ success: boolean; message: string; activeCounters?: number }> {
+    const counter = this.serviceCounters.find((c) => c.id === counterId);
+    if (counter) {
+      counter.isActive = isActive;
+      if (isActive && !counter.assignedStaffName) {
+        const avail = this.staffResources.find((s) => s.isAvailable);
+        if (avail) {
+          counter.assignedStaffName = avail.name;
+          avail.isAvailable = false;
+        }
+      } else if (!isActive && counter.assignedStaffName) {
+        const assigned = this.staffResources.find((s) => s.name === counter.assignedStaffName);
+        if (assigned) assigned.isAvailable = true;
+        counter.assignedStaffName = undefined;
+      }
+    }
+    const dept = this.departments.find((d) => d.id === counter?.departmentId);
+    if (dept) {
+      const activeCount = this.serviceCounters.filter((c) => c.departmentId === dept.id && c.isActive).length;
+      dept.activeCounters = Math.max(1, activeCount);
+      dept.estimatedWaitMinutes = Math.max(5, Math.floor(((dept.totalWaiting || 10) * 10) / dept.activeCounters));
+      dept.congestionLevel = dept.estimatedWaitMinutes <= 45 ? 'NORMAL' : 'BUSY';
+    }
+    return {
+      success: true,
+      message: `Counter ${counter?.counterName} updated. Crowd divided across ${dept?.activeCounters || 1} active equipment stations.${setAsDefault ? ' Saved as default baseline.' : ''}`,
+      activeCounters: dept?.activeCounters
+    };
+  }
+
+  async setDefaultCounterConfig(departmentId?: string): Promise<{ success: boolean; message: string }> {
+    return {
+      success: true,
+      message: 'Current counter allocation and crowd division saved as default operational baseline.'
+    };
+  }
+
   async getStaffResources(departmentId?: string): Promise<Staff[]> {
     if (departmentId) {
       return this.staffResources.filter((s) => s.departmentId === departmentId);

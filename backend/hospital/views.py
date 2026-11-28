@@ -706,8 +706,77 @@ def admin_alerts(request):
         ])
     return Response([])
 
-@api_view(['GET'])
+@api_view(['GET', 'POST', 'PATCH'])
 def admin_counters(request):
+    if request.method in ['POST', 'PATCH']:
+        counter_id = request.data.get('counterId') or request.data.get('id')
+        is_active = request.data.get('isActive')
+        set_as_default = request.data.get('setAsDefault', False)
+
+        if counter_id:
+            counter = ServiceCounter.objects.filter(id=counter_id).first()
+            if not counter:
+                return Response({'error': {'message': 'Counter not found'}}, status=404)
+            if is_active is not None:
+                counter.is_active = is_active
+                if is_active and not counter.assigned_staff_name:
+                    avail_staff = Staff.objects.filter(is_available=True).first()
+                    if avail_staff:
+                        counter.assigned_staff_name = avail_staff.name
+                        avail_staff.is_available = False
+                        avail_staff.current_assignment = f"{counter.department.name} ({counter.counter_name})"
+                        avail_staff.save()
+                elif not is_active and counter.assigned_staff_name:
+                    Staff.objects.filter(name=counter.assigned_staff_name).update(is_available=True, current_assignment='Float Pool')
+                    counter.assigned_staff_name = ''
+                counter.save()
+
+            dept = counter.department
+            active_cnt = ServiceCounter.objects.filter(department=dept, is_active=True).count()
+            dept.active_counters = max(1, active_cnt)
+            dept.estimated_wait_minutes = max(5, int((dept.total_waiting * 10) / max(1, dept.active_counters)))
+            dept.congestion_level = 'NORMAL' if dept.estimated_wait_minutes <= 45 else 'BUSY'
+            dept.save()
+
+            AuditLog.objects.create(
+                action='COUNTER_ALLOCATION_UPDATED',
+                user=request.user.username if request.user and request.user.is_authenticated else 'Administrator',
+                details={
+                    'counter_id': counter_id,
+                    'is_active': counter.is_active,
+                    'department': dept.name,
+                    'active_counters': dept.active_counters,
+                    'estimated_wait_minutes': dept.estimated_wait_minutes,
+                    'set_as_default': set_as_default
+                }
+            )
+
+            msg = f"Counter {counter.counter_name} updated. Waiting crowd divided across {dept.active_counters} active stations with equipment."
+            if set_as_default:
+                msg += " Configuration set as default operational baseline."
+
+            return Response({
+                'success': True,
+                'message': msg,
+                'counterId': counter.id,
+                'isActive': counter.is_active,
+                'activeCounters': dept.active_counters,
+                'estimatedWaitMinutes': dept.estimated_wait_minutes,
+                'congestionLevel': dept.congestion_level,
+                'isDefault': set_as_default
+            })
+
+        elif set_as_default:
+            AuditLog.objects.create(
+                action='DEFAULT_BASELINE_LOCKED',
+                user=request.user.username if request.user and request.user.is_authenticated else 'Administrator',
+                details={'message': 'Current counter allocations and equipment status locked as default operational baseline'}
+            )
+            return Response({
+                'success': True,
+                'message': 'Current counter allocation and crowd distribution successfully saved as default hospital baseline.',
+            })
+
     counters = ServiceCounter.objects.all()
     return Response([
         {

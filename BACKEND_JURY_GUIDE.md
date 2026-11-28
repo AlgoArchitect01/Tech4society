@@ -1,26 +1,31 @@
 # FlowCare — Backend Technical Evaluation & Jury Demonstration Guide
 
-**Project:** FlowCare (Problem Statement HD-04)  
+**Project:** FlowCare (Problem Statement HD-04 — TECH4SOCIETY 2026)  
 **Target Audience:** Hackathon Technical Evaluators, System Architects & Backend Judges  
-**Backend Stack:** Python 3.12 / Django 6.1.3 / Django REST Framework 3.18.3 / SimPy 4.1.2  
-**API Documentation:** Interactive Swagger UI at `http://127.0.0.1:8000/swagger/` | ReDoc at `http://127.0.0.1:8000/redoc/`  
+**Official Production Backend:** `https://flowcare-backend-71z2.onrender.com`  
+**Official Production Frontend:** `https://tech4society.vercel.app`  
+**Official GitHub Repository:** `https://github.com/subhransu4/Syntax-Error`  
+**Backend Stack:** Python 3.12 / Django 6.1.3 / Django REST Framework 3.18.3 / Gunicorn / WhiteNoise / SimPy 4.1.2  
+**API Documentation:** Interactive Swagger UI at [https://flowcare-backend-71z2.onrender.com/swagger/](https://flowcare-backend-71z2.onrender.com/swagger/) | ReDoc at [https://flowcare-backend-71z2.onrender.com/redoc/](https://flowcare-backend-71z2.onrender.com/redoc/)  
 
 ---
 
-## 1. Quick Verification Probes (Terminal / curl)
+## 1. Quick Verification Probes (Live Cloud & Terminal curl)
 
-Judges can execute these live HTTP requests against the running Django backend:
+Judges can execute these live HTTP requests directly against our production Render backend:
 
 ### Probe 1: System Health Check
 Verifies database responsiveness, connection pools, and SimPy runtime execution:
 ```bash
-curl -X GET http://127.0.0.1:8000/health/
+curl -X GET https://flowcare-backend-71z2.onrender.com/health/
 ```
+*(Or locally: `curl -X GET http://127.0.0.1:8000/health/`)*
+
 **Expected Response (200 OK)**:
 ```json
 {
   "status": "healthy",
-  "timestamp": "2026-11-28T18:00:00.000Z",
+  "timestamp": "2026-11-28T22:24:11.293Z",
   "version": "1.0.0",
   "database": "healthy",
   "services": {
@@ -34,10 +39,10 @@ curl -X GET http://127.0.0.1:8000/health/
 ### Probe 2: OpenAPI 3.0 Specification
 Retrieves the machine-readable OpenAPI schema:
 ```bash
-curl -X GET http://127.0.0.1:8000/api/v1/openapi.json
+curl -X GET https://flowcare-backend-71z2.onrender.com/api/v1/openapi.json
 ```
-- Or open interactive **Swagger UI**: [http://127.0.0.1:8000/swagger/](http://127.0.0.1:8000/swagger/)
-- Or open **ReDoc Documentation**: [http://127.0.0.1:8000/redoc/](http://127.0.0.1:8000/redoc/)
+- Or open interactive **Swagger UI**: [https://flowcare-backend-71z2.onrender.com/swagger/](https://flowcare-backend-71z2.onrender.com/swagger/)
+- Or open **ReDoc Documentation**: [https://flowcare-backend-71z2.onrender.com/redoc/](https://flowcare-backend-71z2.onrender.com/redoc/)
 
 ---
 

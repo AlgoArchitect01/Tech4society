@@ -4,6 +4,11 @@
 **Problem Statement ID:** HD-04 — Digital Hospital Patient Flow and Waiting-Time Management System  
 **Tagline:** Less Waiting. Better Coordination. Smarter Hospitals.  
 **Theme:** Light Clinical Healthcare Theme (`#FFFFFF` clinical white, `#0077B6` medical blue, `#0D9488` healthcare teal, `#123047` navy headers).  
+**Official Production Frontend:** [https://tech4society.vercel.app/](https://tech4society.vercel.app/)  
+**Official Production Backend API:** [https://flowcare-backend-71z2.onrender.com](https://flowcare-backend-71z2.onrender.com)  
+**Official Swagger API Docs:** [https://flowcare-backend-71z2.onrender.com/swagger/](https://flowcare-backend-71z2.onrender.com/swagger/)  
+**Official Health Check:** [https://flowcare-backend-71z2.onrender.com/health/](https://flowcare-backend-71z2.onrender.com/health/)  
+**Official Repository:** [https://github.com/subhransu4/Syntax-Error](https://github.com/subhransu4/Syntax-Error)  
 **Team:**  
 - **Lucky** — Frontend Engineering, UI/UX Architecture & Accessibility  
 - **Subhranshu** — Backend Architecture, Database Modeling & SimPy Simulation  

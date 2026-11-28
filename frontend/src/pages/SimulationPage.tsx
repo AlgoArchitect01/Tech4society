@@ -14,7 +14,8 @@ import {
   TrendingDown,
   Sparkles,
   ShieldCheck,
-  RotateCcw
+  RotateCcw,
+  BookmarkCheck
 } from 'lucide-react';
 import { 
   LineChart, 
@@ -63,6 +64,24 @@ export const SimulationPage: React.FC = () => {
     mutationFn: (recId: string) => api.approveRecommendation(recId),
     onSuccess: (res) => {
       setApprovalMessage(res.message);
+      queryClient.invalidateQueries({ queryKey: ['departments'] });
+      queryClient.invalidateQueries({ queryKey: ['counters'] });
+      queryClient.invalidateQueries({ queryKey: ['recommendations'] });
+      queryClient.invalidateQueries({ queryKey: ['queue'] });
+      queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
+      queryClient.invalidateQueries({ queryKey: ['hospitalKPIs'] });
+    },
+  });
+
+  const approveAndSetDefaultMutation = useMutation({
+    mutationFn: async (recId: string) => {
+      const res = await api.approveRecommendation(recId);
+      await api.setDefaultCounterConfig();
+      return res;
+    },
+    onSuccess: () => {
+      setApprovalMessage('Recommendation applied and crowd divided across active equipment. Successfully saved as official default hospital operational baseline!');
+      localStorage.setItem('flowcare_default_baseline_set', 'true');
       queryClient.invalidateQueries({ queryKey: ['departments'] });
       queryClient.invalidateQueries({ queryKey: ['counters'] });
       queryClient.invalidateQueries({ queryKey: ['recommendations'] });
@@ -384,21 +403,32 @@ export const SimulationPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-clinical-border">
+          <div className="mt-6 pt-4 border-t border-clinical-border space-y-2">
             {labRec?.status === 'APPROVED' ? (
               <div className="p-3 bg-emerald-100 border border-emerald-300 rounded-lg text-center text-xs font-bold text-emerald-900 flex items-center justify-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                 <span>Recommendation Applied to Live Hospital Operations</span>
               </div>
             ) : (
-              <button
-                onClick={() => labRec && approveMutation.mutate(labRec.id)}
-                disabled={approveMutation.isPending}
-                className="w-full py-3 bg-clinical-normal text-clinical-white text-xs font-bold rounded-lg hover:bg-emerald-700 transition-colors shadow-subtle flex items-center justify-center gap-2"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>{approveMutation.isPending ? 'Applying Changes...' : 'Approve & Apply Resource Allocation'}</span>
-              </button>
+              <>
+                <button
+                  onClick={() => labRec && approveAndSetDefaultMutation.mutate(labRec.id)}
+                  disabled={approveAndSetDefaultMutation.isPending || approveMutation.isPending}
+                  className="w-full py-2.5 bg-emerald-700 text-clinical-white text-xs font-bold rounded-lg hover:bg-emerald-800 transition-colors shadow-subtle flex items-center justify-center gap-2"
+                >
+                  <BookmarkCheck className="w-4 h-4" />
+                  <span>{approveAndSetDefaultMutation.isPending ? 'Applying & Setting Default...' : 'Approve & Set as Default Allocation'}</span>
+                </button>
+
+                <button
+                  onClick={() => labRec && approveMutation.mutate(labRec.id)}
+                  disabled={approveMutation.isPending || approveAndSetDefaultMutation.isPending}
+                  className="w-full py-2 bg-clinical-normal text-clinical-white text-xs font-semibold rounded-lg hover:bg-emerald-600 transition-colors shadow-subtle flex items-center justify-center gap-2"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{approveMutation.isPending ? 'Applying Changes...' : 'Approve for Current Shift Only'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>

@@ -75,19 +75,19 @@ Before selecting the production deployment strategy, the technical characteristi
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://flowcare-backend.onrender.com/api/:path*"
+      "destination": "https://flowcare-backend-71z2.onrender.com/api/:path*"
     },
     {
       "source": "/swagger/:path*",
-      "destination": "https://flowcare-backend.onrender.com/swagger/:path*"
+      "destination": "https://flowcare-backend-71z2.onrender.com/swagger/:path*"
     },
     {
       "source": "/redoc/:path*",
-      "destination": "https://flowcare-backend.onrender.com/redoc/:path*"
+      "destination": "https://flowcare-backend-71z2.onrender.com/redoc/:path*"
     },
     {
       "source": "/health/:path*",
-      "destination": "https://flowcare-backend.onrender.com/health/:path*"
+      "destination": "https://flowcare-backend-71z2.onrender.com/health/:path*"
     },
     {
       "source": "/(.*)",
@@ -160,11 +160,11 @@ databases:
 | :--- | :--- | :--- |
 | `DJANGO_SECRET_KEY` | *(Auto-generated cryptographically random string)* | Django signing key. |
 | `DJANGO_DEBUG` | `False` | Disables debug stack traces in production. |
-| `DJANGO_ALLOWED_HOSTS` | `flowcare-backend.onrender.com` | Permitted HTTP host headers. |
-| `DATABASE_URL` | `postgresql://flowcare_user:***@dpg-***.render.com/flowcare` | Managed PostgreSQL connection string. |
-| `FRONTEND_URL` | `https://flowcare.vercel.app` | Vercel production origin for CORS/CSRF validation. |
-| `CORS_ALLOWED_ORIGINS` | `https://flowcare.vercel.app` | Explicitly allowed origins. |
-| `CSRF_TRUSTED_ORIGINS` | `https://flowcare.vercel.app,https://flowcare-backend.onrender.com` | CSRF protection for API mutating actions. |
+| `DJANGO_ALLOWED_HOSTS` | `flowcare-backend-71z2.onrender.com` | Permitted HTTP host headers. |
+| `DATABASE_URL` | `postgresql://flowcare_user:***@dpg-***.render.com/flowcare` | Managed PostgreSQL connection string (or empty for SQLite). |
+| `FRONTEND_URL` | `https://tech4society.vercel.app` | Vercel production origin for CORS/CSRF validation. |
+| `CORS_ALLOWED_ORIGINS` | `https://tech4society.vercel.app` | Explicitly allowed origins. |
+| `CSRF_TRUSTED_ORIGINS` | `https://tech4society.vercel.app,https://flowcare-backend-71z2.onrender.com` | CSRF protection for API mutating actions. |
 
 ---
 
@@ -199,7 +199,7 @@ To guarantee that mobile devices can scan patient QR codes without encountering 
    ```ts
    const portalUrl = `${window.location.origin}/patient/visit/${accessToken}`;
    ```
-2. When deployed to `https://flowcare.vercel.app`, the QR code encodes `https://flowcare.vercel.app/patient/visit/<token>`.
+2. When deployed to `https://tech4society.vercel.app`, the QR code encodes `https://tech4society.vercel.app/patient/visit/<token>`.
 3. When opened on any smartphone, the mobile browser requests `/api/v1/patient/portal/<token>`, which Vercel proxies directly to the live backend over HTTPS.
 
 ---
@@ -225,4 +225,4 @@ To guarantee that mobile devices can scan patient QR codes without encountering 
 | `ERR_CONNECTION_REFUSED` on localhost | Local server running inside sandbox or stopped | Start servers directly on host with `npm run dev -- --host 0.0.0.0` and `python manage.py runserver 0.0.0.0:8000`. |
 | 404 Not Found on browser refresh on Vercel | Missing SPA rewrite rule | Verify `frontend/vercel.json` contains `{"source": "/(.*)", "destination": "/index.html"}`. |
 | 502 Bad Gateway on `/api/v1/*` | Render free-tier spinning up or backend sleeping | Wait 30 seconds for cold-start or check Render application logs via dashboard. |
-| CORS Header Missing error | `FRONTEND_URL` not included in Django settings | Set `FRONTEND_URL=https://your-app.vercel.app` in Render environment variables. |
+| CORS Header Missing error | `FRONTEND_URL` not included in Django settings | Set `FRONTEND_URL=https://tech4society.vercel.app` in Render environment variables. |

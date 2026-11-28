@@ -115,6 +115,23 @@ export class RealFlowCareApi implements FlowCareApiService {
     return res.data;
   }
 
+  async toggleCounter(counterId: string, isActive: boolean, setAsDefault = false): Promise<{ success: boolean; message: string; activeCounters?: number }> {
+    const res = await apiClient.post('/admin/counters/', {
+      counterId,
+      isActive,
+      setAsDefault
+    });
+    return res.data;
+  }
+
+  async setDefaultCounterConfig(departmentId?: string): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post('/admin/counters/', {
+      setAsDefault: true,
+      departmentId
+    });
+    return res.data;
+  }
+
   async getStaffResources(departmentId?: string): Promise<Staff[]> {
     const res = await apiClient.get('/admin/staff/', { params: { department_id: departmentId } });
     return res.data;

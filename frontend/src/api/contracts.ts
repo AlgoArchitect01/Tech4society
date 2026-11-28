@@ -147,6 +147,8 @@ export interface FlowCareApiService {
   getDepartmentMetrics(departmentId?: string): Promise<DepartmentMetrics[]>;
   getCongestionAlerts(): Promise<CongestionAlert[]>;
   getServiceCounters(departmentId?: string): Promise<ServiceCounter[]>;
+  toggleCounter(counterId: string, isActive: boolean, setAsDefault?: boolean): Promise<{ success: boolean; message: string; activeCounters?: number }>;
+  setDefaultCounterConfig(departmentId?: string): Promise<{ success: boolean; message: string }>;
   getStaffResources(departmentId?: string): Promise<Staff[]>;
   runSimulation(input: SimulationInput): Promise<SimulationResult>;
   getRecommendations(): Promise<Recommendation[]>;

@@ -7,12 +7,6 @@ import {
   Lock, 
   User, 
   ArrowRight, 
-  ShieldCheck, 
-  Stethoscope, 
-  FlaskConical, 
-  Pill, 
-  UserPlus, 
-  LayoutDashboard,
   Eye,
   EyeOff
 } from 'lucide-react';
@@ -20,7 +14,7 @@ import {
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login, switchRole } = useAuth();
+  const { login } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -65,14 +59,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const demoAccounts = [
-    { role: 'Administrator (COO)', email: 'admin@flowcare.hospital', route: '/admin', icon: LayoutDashboard },
-    { role: 'Doctor (Internal Medicine)', email: 'dr.mehta@flowcare.hospital', route: '/doctor', icon: Stethoscope },
-    { role: 'Laboratory Technician', email: 'arun.lab@flowcare.hospital', route: '/laboratory', icon: FlaskConical },
-    { role: 'Receptionist', email: 'priya.reception@flowcare.hospital', route: '/reception', icon: UserPlus },
-    { role: 'Pharmacist', email: 'sunita.pharmacy@flowcare.hospital', route: '/pharmacy', icon: Pill },
-  ];
-
   return (
     <div className="min-h-screen bg-clinical-ice flex flex-col font-sans">
       <ConnectionBanner />
@@ -85,7 +71,7 @@ export const LoginPage: React.FC = () => {
               Clinical Staff Authentication
             </h2>
             <p className="text-xs text-clinical-secondary mt-1">
-              Sign in to your hospital workstation profile
+              Sign in with your authorized Staff ID / Email and Password
             </p>
           </div>
 
@@ -106,7 +92,7 @@ export const LoginPage: React.FC = () => {
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="name@flowcare.hospital"
+                  placeholder="Enter staff ID or email (e.g. receptionist, doctor.sharma, admin)"
                   className="w-full text-xs pl-9 pr-3 py-2.5 rounded-lg border border-clinical-border focus:outline-none focus:ring-1 focus:ring-clinical-blue bg-slate-50/50"
                   required
                 />
@@ -131,6 +117,7 @@ export const LoginPage: React.FC = () => {
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-2.5 text-slate-400 hover:text-clinical-navy"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -147,32 +134,10 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          {/* Demonstration Quick Role Selectors */}
-          <div className="mt-6 pt-6 border-t border-clinical-border">
-            <span className="text-[11px] font-bold text-clinical-secondary uppercase tracking-wider block mb-2 text-center">
-              Demonstration Role Shortcuts
-            </span>
-            <div className="space-y-1.5">
-              {demoAccounts.map((acc, i) => {
-                const Icon = acc.icon;
-                return (
-                  <button
-                    key={i}
-                    onClick={() => {
-                      setUsername(acc.email);
-                      navigate(acc.route);
-                    }}
-                    className="w-full text-left p-2 rounded-lg bg-clinical-ice hover:bg-slate-100 border border-slate-200 text-xs flex items-center justify-between transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Icon className="w-3.5 h-3.5 text-clinical-blue" />
-                      <span className="font-semibold text-clinical-navy">{acc.role}</span>
-                    </div>
-                    <span className="text-[10px] text-clinical-secondary">Instant Launch</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="mt-6 pt-4 border-t border-clinical-border text-center">
+            <p className="text-[11px] text-clinical-secondary">
+              Authorized personnel only. Direct ID & password authentication required.
+            </p>
           </div>
         </div>
       </div>

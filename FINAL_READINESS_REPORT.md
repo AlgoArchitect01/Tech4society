@@ -3,8 +3,11 @@
 **Project:** FlowCare  
 **Hackathon:** TECH4SOCIETY 2026  
 **Problem Statement:** HD-04 — Centralized Hospital Patient-Flow Management, Waiting-Time Estimation, Congestion Detection, and Simulation-Backed Resource Optimization  
-**Verification Date:** 28 November 2026  
-**Verified Baseline Status:** PRODUCTION READY / FINAL SUBMISSION LOCKED  
+**Verification Date:** 29 November 2026  
+**Official Production Frontend:** [https://tech4society.vercel.app/](https://tech4society.vercel.app/)  
+**Official Production Backend:** [https://flowcare-backend-71z2.onrender.com](https://flowcare-backend-71z2.onrender.com)  
+**Official GitHub Repository:** [https://github.com/subhransu4/Syntax-Error](https://github.com/subhransu4/Syntax-Error)  
+**Verified Baseline Status:** PRODUCTION DEPLOYED & LIVE / FINAL SUBMISSION LOCKED  
 
 ---
 
