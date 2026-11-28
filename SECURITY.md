@@ -5,7 +5,7 @@ This policy describes the security controls, patient privacy safeguards, and arc
 ---
 
 ## 1. Patient Data Privacy & Public Display Anonymization
-FlowCare adheres to the **Digital Information Security in Healthcare Act (DISHA)** and **HIPAA** minimum-necessary privacy standards:
+FlowCare implements architectural **Privacy-by-Design** and minimum-necessary data disclosure principles:
 - **Public TV Screens (`/display/queue`)**: Publicly broadcast screens display only abstract token numbers (e.g. `GM-024`, `EMERG-002`) and destination room numbers. **Zero patient full names, ages, phone numbers, or clinical diagnoses are exposed over public queue endpoints.**
 - **Audio Chime Announcements**: Automated audio calls vocalize tokens only (e.g. *"Token G M zero two four, please proceed to Room 103"*).
 - **Isolated Caregiver Access**: Remote family passes (`/caregiver/portal/:token`) grant read-only visibility into milestone progress and room locations without granting access to medical notes or mutation capabilities.

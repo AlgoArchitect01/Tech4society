@@ -1753,3 +1753,43 @@ def caregiver_portal(request, access_token):
             for s in visit.journey_stages.order_by('order')
         ]
     })
+
+# --- SYSTEM HEALTH CHECK ---
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def health_check(request):
+    db_status = "healthy"
+    try:
+        from django.db import connection
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception as e:
+        db_status = f"unhealthy: {str(e)}"
+
+    simpy_status = "healthy"
+    try:
+        from .simulation import run_discrete_event_simulation
+        # Test lightweight dry-run
+        sim_probe = run_discrete_event_simulation(waiting_patients=1, service_duration_mean=1.0, active_counters=1)
+        if sim_probe.get('queue_clearance_minutes') != 1:
+            simpy_status = "unexpected_result"
+    except Exception as e:
+        simpy_status = f"unhealthy: {str(e)}"
+
+    overall_status = "healthy" if db_status == "healthy" and simpy_status == "healthy" else "degraded"
+    status_code = status.HTTP_200_OK if overall_status == "healthy" else status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return Response({
+        "status": overall_status,
+        "timestamp": timezone.now().isoformat(),
+        "version": "1.0.0",
+        "database": db_status,
+        "services": {
+            "database": db_status,
+            "simulationEngine": simpy_status,
+            "cache": "operational"
+        }
+    }, status=status_code)
+

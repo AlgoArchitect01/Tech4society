@@ -8,40 +8,96 @@
 
 ## 1. Entity-Relationship Overview
 
-```
- ┌────────────────┐          ┌────────────────┐
- │   Department   │1        *│     Doctor     │
- │────────────────│──────────│────────────────│
- │ id (PK)        │          │ id (PK)        │
- │ name           │          │ name           │
- │ code           │          │ department_id  │
- │ floor          │          │ specialization │
- │ total_counters │          │ duty_status    │
- └───────┬────────┘          └───────┬────────┘
-         │1                          │1
-         │                           │
-         │*                          │*
- ┌───────┴────────┐          ┌───────┴────────┐
- │ ServiceCounter │          │ DoctorSchedule │
- └────────────────┘          └────────────────┘
-         ▲
-         │
- ┌───────┴────────┐1        *┌────────────────┐
- │    Patient     │──────────│     Visit      │
- │────────────────│          │────────────────│
- │ id (PK)        │          │ id (PK)        │
- │ full_name      │          │ patient_id     │
- │ age, gender    │          │ current_dept_id│
- │ preferred_lang │          │ assigned_doc_id│
- └────────────────┘          │ access_token   │
-                             │ is_emergency   │
-                             └───────┬────────┘
-                                     │1
-                   ┌─────────────────┼─────────────────┐
-                  *│                *│                *│
-          ┌────────┴───────┐ ┌───────┴────────┐ ┌──────┴─────────┐
-          │  JourneyStage  │ │   QueueEntry   │ │ CaregiverAccess│
-          └────────────────┘ └────────────────┘ └────────────────┘
+```mermaid
+erDiagram
+    Department ||--o{ Doctor : employs
+    Department ||--o{ ServiceCounter : operates
+    Doctor ||--o{ DoctorSchedule : scheduled_shifts
+    Patient ||--o{ Visit : undergoes
+    Visit }o--|| Department : assigned_to_department
+    Visit }o--o| Doctor : assigned_to_doctor
+    Visit ||--o{ JourneyStage : progresses_through
+    Visit ||--o{ QueueEntry : has_queue_tickets
+    Visit ||--o{ CaregiverAccess : grants_remote_pass
+    Visit ||--o{ PatientFeedback : receives_feedback
+    Department ||--o{ Recommendation : has_capacity_proposals
+    Department ||--o{ Appointment : reserves_clinic
+    Doctor ||--o{ Appointment : scheduled_appointment
+    QueueEntry ||--o{ PublicCallAnnouncement : triggers_announcement
+
+    Department {
+        string id PK
+        string name
+        string code
+        string floor
+        string location
+        int total_counters
+        int active_counters
+        int estimated_wait_minutes
+        string congestion_level
+    }
+
+    Doctor {
+        string id PK
+        string name
+        string department_id FK
+        string room_number
+        string specialization
+        boolean is_available
+        string duty_status
+        string shift_name
+        int max_daily_patients
+    }
+
+    Patient {
+        string id PK
+        string full_name
+        int age
+        string gender
+        string contact_phone
+        string preferred_language
+        boolean navigation_assistance_requested
+        string assistance_preference
+    }
+
+    Visit {
+        string id PK
+        string patient_id FK
+        string current_department_id FK
+        string assigned_doctor_id FK
+        string status
+        string access_token
+        boolean is_emergency
+        string priority
+    }
+
+    QueueEntry {
+        string id PK
+        string visit_id FK
+        string token
+        string department_id FK
+        string status
+        string priority
+        int position
+        int estimated_wait_minutes
+    }
+
+    JourneyStage {
+        int id PK
+        string visit_id FK
+        string stage_name
+        string status
+        int order
+    }
+
+    Appointment {
+        string id PK
+        string booking_reference
+        string doctor_id FK
+        date appointment_date
+        string time_slot
+        string status
+    }
 ```
 
 ---

@@ -35,7 +35,7 @@ FlowCare utilizes a decoupled, modern three-tier architecture connecting clinica
 │ • Dedicated Emergency Pathway Isolation (DEP-EMERG Trauma Bay)        │
 │ • Queue Determinism & Clinical Governance Priority Engine              │
 │ • Concurrency Double-Booking Protection (@transaction.atomic)          │
-│ • CFR Title 21 Tamper-Evident Security Audit Logger                    │
+│ • Tamper-Evident Operational & Clinical Audit Logger                  │
 │ • Anonymized Public Queue Display Engine (Zero PII Exposure)          │
 └──────────────┬──────────────────────────────────────────┬──────────────┘
                │                                          │
@@ -77,7 +77,7 @@ FlowCare utilizes a decoupled, modern three-tier architecture connecting clinica
 
 ### 3.1 Dedicated Emergency Pathway Isolation
 - Emergency cases (`isEmergency=True`) bypass routine Outpatient Departments (OPD) and route directly to `DEP-EMERG` (*Emergency & Trauma Bay*, Ground Floor, Red Wing) staffed by Dr. Alok Verma.
-- Prevents OPD queue disruption, maintaining fair clinical governance while initiating zero-wait resuscitation.
+- Prevents OPD queue disruption, maintaining fair clinical governance while initiating rapid emergency triage and immediate trauma care prioritization.
 - Every emergency override is logged in the `AuditLog` table.
 
 ### 3.2 Concurrency & Transaction Atomicity
@@ -106,3 +106,50 @@ For $N = 30$, $\mu = 10.0$ minutes:
 - **2 Counters**: Clearance = 150 min, Average Wait = 70 min, Max Wait = 140 min.
 - **3 Counters**: Clearance = 100 min, Average Wait = 45 min, Max Wait = 90 min.
 - Approving a recommendation reallocates staff and updates active counters in the live database idempotently.
+
+---
+
+## 5. Core Algorithmic Source Code Documentation
+
+### 5.1 Dijkstra 2D Hospital Wayfinding Algorithm
+- **Source**: `frontend/src/components/hospital/IndoorNavigationModal.tsx`
+- **Graph Representation**:
+  - Vertices $V$: 11 landmark nodes across Ground and 1st Floors (`REC`, `CENTRAL_HALL`, `OPD_A_CORRIDOR`, `ROOM_101`, `ROOM_102`, `OPD_B_CORRIDOR`, `ROOM_108`, `ELEVATOR_GF`, `PHARMACY`, `LAB_1ST_FLOOR`, `CARDIO_1ST_FLOOR`).
+  - Edges $E$: Weighted bidirectional corridor paths with exact physical distances in meters ($w(u, v)$) and multi-language instructions.
+- **Algorithm Execution**:
+  1. Initialize distance map $dist[v] = \infty$, $dist[source] = 0$, priority queue $Q$.
+  2. For current node $u$, iterate over neighbors $v \in Adj[u]$:
+     $$\text{alt} = dist[u] + w(u, v)$$
+     If $\text{alt} < dist[v]$, set $dist[v] = \text{alt}$ and $prev[v] = u$.
+  3. Reconstruct shortest path by tracing back from destination node.
+  4. Accessibility filter: When wheelchair mode is enabled, routes avoid vertical stair transitions, enforcing `ELEVATOR_GF` transfer points.
+  5. Multi-Language Synthesis: Generates translated step-by-step turn instructions in the patient's active language (EN, HI, PA, MR, OR, TE, BN).
+
+### 5.2 SimPy Discrete-Event Capacity Simulation Model
+- **Source**: `backend/hospital/simulation.py`
+- **Engine**: SimPy 4.1 Discrete-Event Simulator.
+- **Resource Lifecycle**:
+  1. Environment initialized: `env = simpy.Environment()`.
+  2. Counter capacity resource initialized: `counters = simpy.Resource(env, capacity=c)`.
+  3. Each waiting patient executes a generator coroutine:
+     ```python
+     with counters.request() as req:
+         yield req  # Awaits available counter
+         wait_time = env.now - arrival_time
+         yield env.timeout(service_duration_mean)  # Simulates service
+     ```
+  4. Concurrent snapshot recorder process samples `len(counters.queue)` every 30 simulated minutes.
+  5. Deterministic validation: 30 patients at 10 min/service yields exact clearance at 300 min (1 counter), 150 min (2 counters), and 100 min (3 counters).
+
+### 5.3 Proactive Congestion Forecasting Algorithm
+- **Source**: `backend/hospital/views.py` (`congestion_forecast`)
+- **Mathematical Formulation**:
+  Let current waiting queue be $Q_0$, historical arrival velocity be $\lambda$ (patients/hour), and active service rate be $\mu = c \times \text{rate}_{\text{counter}}$.
+  The projected queue at future horizon $\Delta t \in \{15, 30, 60, 120\}$ minutes is:
+  $$Q(t + \Delta t) = \max\left(0, \; Q_0 + (\lambda - \mu) \cdot \frac{\Delta t}{60}\right)$$
+  - Projected wait time: $W(t + \Delta t) = \frac{Q(t + \Delta t)}{\mu} \times 60 \text{ minutes}$.
+  - Classification:
+    - Normal: $W < 30\text{ min}$
+    - Warning / Busy: $30\text{ min} \le W \le 60\text{ min}$
+    - Critical Bottleneck: $W > 60\text{ min}$ (automatically triggers AI recommendation proposal).
+

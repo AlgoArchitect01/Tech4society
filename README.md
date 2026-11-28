@@ -56,7 +56,7 @@ FlowCare operates on a modern, decoupled client-server architecture with same-or
 │ • Dedicated Emergency Pathway Isolation (DEP-EMERG Trauma Bay)        │
 │ • Atomic Transactions & Concurrency Double-Booking Locks               │
 │ • Anonymized Public Queue Display Engine (Zero PII Exposure)          │
-│ • Administrative Security Audit Logging (CFR Title 21 compliant)       │
+│ • Administrative Security Audit Logging (Tamper-Evident Trail)         │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                     ┌───────────────┴───────────────┐
@@ -108,7 +108,7 @@ FlowCare operates on a modern, decoupled client-server architecture with same-or
 | [DEPLOYMENT_GUIDE.md](file:///c:/Users/prati/OneDrive/Desktop/TECH4SOCIETY/DEPLOYMENT_GUIDE.md) | Docker Compose, reverse proxy, and environment variable setup |
 | [DEMO_SCRIPT.md](file:///c:/Users/prati/OneDrive/Desktop/TECH4SOCIETY/DEMO_SCRIPT.md) | Minute-by-minute evaluator walkthrough for hackathon judging |
 | [KNOWN_LIMITATIONS.md](file:///c:/Users/prati/OneDrive/Desktop/TECH4SOCIETY/KNOWN_LIMITATIONS.md) | Transparent, defensible architectural boundaries & tradeoffs |
-| [SECURITY.md](file:///c:/Users/prati/OneDrive/Desktop/TECH4SOCIETY/SECURITY.md) | Patient privacy, secret isolation, and DISHA/HIPAA compliance |
+| [SECURITY.md](file:///c:/Users/prati/OneDrive/Desktop/TECH4SOCIETY/SECURITY.md) | Privacy-by-design principles, secret isolation, and anonymized queue displays |
 | [CONTRIBUTING.md](file:///c:/Users/prati/OneDrive/Desktop/TECH4SOCIETY/CONTRIBUTING.md) | Development workflow, branching, and pull request checklist |
 
 ---

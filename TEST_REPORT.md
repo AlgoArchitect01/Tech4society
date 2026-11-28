@@ -2,8 +2,8 @@
 
 **Date of Execution:** 28 November 2026  
 **Operating Environment:** Windows / Python 3.12 / Node.js 20 / Vite 8.4  
-**Total Automated Tests:** 51  
-**Total Passed:** 51  
+**Total Automated Tests:** 53  
+**Total Passed:** 53  
 **Total Failed:** 0  
 **Test Pass Rate:** 100.0%  
 
@@ -74,8 +74,10 @@ Duration: 0.096s
 | Test Name | Domain | Assertion Checked | Result |
 | :--- | :--- | :--- | :---: |
 | `test_security_settings_configuration` | Security | `SECRET_KEY`, `ALLOWED_HOSTS`, `CORS_ALLOW_CREDENTIALS` | PASSED |
+| `test_health_check_endpoint` | Monitoring | System health-check returns 200 OK and healthy status | PASSED |
+| `test_openapi_and_swagger_documentation` | API Docs | OpenAPI 3.0 schema, Swagger UI, and ReDoc return 200 OK | PASSED |
 | `test_routine_opd_patient_registration` | Triage | `register_visit` creates Patient, Visit, QueueEntry, JourneyStages | PASSED |
-| `test_emergency_pathway_routing` | Clinical | `isEmergency=True` routes to `DEP-EMERG` Trauma Bay, 0 wait | PASSED |
+| `test_emergency_pathway_routing` | Clinical | `isEmergency=True` routes to `DEP-EMERG` Trauma Bay with immediate trauma priority | PASSED |
 | `test_non_emergency_priority_queueing` | Fairness | `ELDERLY` priority gets safe position in OPD without queue break | PASSED |
 | `test_appointment_booking_and_conflict_prevention` | Concurrency | Duplicate booking on same doctor/slot returns HTTP 409 Conflict | PASSED |
 | `test_public_queue_display_privacy` | Privacy | Serialized TV display contains 0 patient names and 0 phone numbers | PASSED |

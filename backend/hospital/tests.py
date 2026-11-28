@@ -71,6 +71,32 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertTrue(settings.CORS_ALLOW_CREDENTIALS)
         self.assertTrue(hasattr(settings, 'CSRF_TRUSTED_ORIGINS'))
 
+    def test_health_check_endpoint(self):
+        """Verify minimal backend health-check returns 200 OK and healthy status."""
+        res = self.client.get('/api/v1/health/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.json()
+        self.assertEqual(data['status'], 'healthy')
+        self.assertEqual(data['database'], 'healthy')
+        self.assertEqual(data['services']['simulationEngine'], 'healthy')
+
+    def test_openapi_and_swagger_documentation(self):
+        """Verify OpenAPI 3.0 schema and Swagger UI / ReDoc endpoints."""
+        res_spec = self.client.get('/api/v1/openapi.json')
+        self.assertEqual(res_spec.status_code, status.HTTP_200_OK)
+        spec = res_spec.json()
+        self.assertEqual(spec['openapi'], '3.0.3')
+        self.assertIn('/health/', spec['paths'])
+        self.assertIn('/visits/register/', spec['paths'])
+
+        res_swag = self.client.get('/api/v1/docs/swagger/')
+        self.assertEqual(res_swag.status_code, status.HTTP_200_OK)
+        self.assertIn(b'SwaggerUIBundle', res_swag.content)
+
+        res_redoc = self.client.get('/api/v1/docs/redoc/')
+        self.assertEqual(res_redoc.status_code, status.HTTP_200_OK)
+        self.assertIn(b'redoc', res_redoc.content)
+
     def test_routine_opd_patient_registration(self):
         """Verify standard OPD registration generates token, journey stages, and audit log."""
         payload = {

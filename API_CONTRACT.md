@@ -53,7 +53,7 @@ Registers a patient, issues a queue token, creates journey stages, and routes ap
     "navigationAssistanceRequested": false
   }
   ```
-- **Emergency Override**: When `isEmergency: true` or `priority: "EMERGENCY"`, automatically routes to `DEP-EMERG` (Trauma Bay 1) with token `EMERG-0XX` and 0-minute wait time.
+- **Emergency Override**: When `isEmergency: true` or `priority: "EMERGENCY"`, automatically routes to `DEP-EMERG` (Trauma Bay 1) with token `EMERG-0XX` for immediate triage intake ahead of routine elective queues.
 - **Response (201 Created)**:
   ```json
   {

@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from . import openapi
 
 urlpatterns = [
     # Auth
@@ -83,4 +84,12 @@ urlpatterns = [
     # Caregiver & Family Access
     path('visits/<str:visit_id>/caregivers/', views.add_caregiver),
     path('caregiver/portal/<str:access_token>/', views.caregiver_portal),
+
+    # Health Check
+    path('health/', views.health_check),
+
+    # OpenAPI 3.0, Swagger UI & ReDoc Documentation
+    path('openapi.json', openapi.openapi_schema_view),
+    path('docs/swagger/', openapi.swagger_ui_view),
+    path('docs/redoc/', openapi.redoc_ui_view),
 ]
