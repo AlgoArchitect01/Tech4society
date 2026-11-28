@@ -21,6 +21,6 @@ echo "==> Running database migrations..."
 python manage.py migrate
 
 echo "==> Seeding reproducible demonstration records (idempotent)..."
-python manage.py seed_demo_data
+python manage.py seed_demo
 
 echo "==> FlowCare Backend build and initialization complete!"
