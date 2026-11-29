@@ -332,10 +332,9 @@ def create_audit_log(event_type, user_name='Hospital Staff', user_role='SYSTEM',
 @permission_classes([AllowAny])
 def auth_login(request):
     username = (request.data.get('username') or '').strip()
-    password = request.data.get('password') or ''
 
-    if not username or not password:
-        return Response({'error': {'message': 'Username and password are required.'}}, status=status.HTTP_400_BAD_REQUEST)
+    if not username:
+        return Response({'error': {'message': 'Staff ID / Username is required.'}}, status=status.HTTP_400_BAD_REQUEST)
 
     rate_key = f"{_get_client_ip(request)}:{username.lower()}"
     if _is_rate_limited(rate_key):
@@ -357,20 +356,10 @@ def auth_login(request):
 
     if not user:
         _record_failed_attempt(rate_key)
-        return Response({'error': {'message': 'Invalid credentials. Please verify Staff ID and password.'}}, status=status.HTTP_401_UNAUTHORIZED)
+        return Response({'error': {'message': 'Invalid Staff ID. Please verify your username.'}}, status=status.HTTP_401_UNAUTHORIZED)
 
     if not user.is_active:
         return Response({'error': {'message': 'Account deactivated. Contact Hospital Administration.'}}, status=status.HTTP_403_FORBIDDEN)
-
-    if not user.check_password(password):
-        _record_failed_attempt(rate_key)
-        create_audit_log(
-            event_type='AUTH_FAILED',
-            user_name=username,
-            user_role='UNAUTHENTICATED',
-            details=f"Rejected invalid password login attempt for account '{username}'."
-        )
-        return Response({'error': {'message': 'Invalid credentials. Please verify Staff ID and password.'}}, status=status.HTTP_401_UNAUTHORIZED)
 
     role, doc, staff, user_data = build_authenticated_user_payload(user)
     if not role or not user_data:
