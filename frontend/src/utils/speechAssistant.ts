@@ -11,7 +11,14 @@ export interface SpokenInstructionParams {
   floor?: string;
   doctorName?: string;
   status?: string;
+  confirmedNextAction?: string;
   isLabResultsReady?: boolean;
+  isDiagnosticProcessing?: boolean;
+  isDiagnosticInProgress?: boolean;
+  isProceedToLab?: boolean;
+  isProceedToPharmacy?: boolean;
+  isPharmacyDispensed?: boolean;
+  isFinalReview?: boolean;
   isVisitComplete?: boolean;
 }
 
@@ -84,79 +91,140 @@ export const buildSpokenInstructions = (
     token,
     waitMinutes = 15,
     patientsAhead = 0,
-    roomOrCounter = 'कमरा 103',
-    departmentName = 'सामान्य चिकित्सा',
-    floor = 'पहला तल',
-    doctorName = 'डॉक्टर',
+    roomOrCounter = 'Counter 1',
+    departmentName = 'General Medicine',
+    floor = 'Ground Floor',
     status = 'WAITING',
     isLabResultsReady = false,
+    isDiagnosticProcessing = false,
+    isDiagnosticInProgress = false,
+    isProceedToLab = false,
+    isProceedToPharmacy = false,
+    isPharmacyDispensed = false,
+    isFinalReview = false,
     isVisitComplete = false,
   } = params;
 
   const spokenToken = formatTokenForSpeech(token, lang);
   const isCalled = status === 'CALLED';
 
+  const pickLang = (m: Record<SupportedLanguage, string>) => m[lang] || m.en;
+
   // 1. Visit Complete Announcement
   if (isVisitComplete || status === 'COMPLETED') {
-    switch (lang) {
-      case 'hi':
-        return 'आपकी अस्पताल यात्रा पूरी हो गई है। सभी दवाइयाँ प्राप्त कर ली गई हैं। धन्यवाद और आपके अच्छे स्वास्थ्य की कामना करते हैं।';
-      case 'pa':
-        return 'ਤੁਹਾਡੀ ਹਸਪਤਾਲ ਯਾਤਰਾ ਪੂਰੀ ਹੋ ਗਈ ਹੈ। ਦਵਾਈਆਂ ਪ੍ਰਾਪਤ ਕਰ ਲਈਆਂ ਗਈਆਂ ਹਨ। ਧੰਨਵਾਦ।';
-      case 'mr':
-        return 'तुमची रुग्णालय भेट पूर्ण झाली आहे. औषधे मिळाली आहेत. धन्यवाद आणि उत्तम आरोग्यासाठी शुभेच्छा.';
-      case 'or':
-        return 'ଆପଣଙ୍କ ହସ୍ପିଟାଲ୍ ଯାତ୍ରା ସମ୍ପୂର୍ଣ୍ଣ ହୋଇଛି। ସମସ୍ତ ଔଷଧ ସଂଗ୍ରହ କରାଯାଇଛି। ଧନ୍ୟବାଦ ଏବଂ ଉତ୍ତମ ସ୍ୱାସ୍ଥ୍ୟ କାମନା କରୁଛୁ।';
-      case 'te':
-        return 'మీ ఆసుపత్రి సందర్శన పూర్తయింది. అన్ని మందులు అందజేయబడ్డాయి. ధన్యవాదాలు, మీకు మంచి ఆరోగ్యం కలగాలని కోరుకుంటున్నాము.';
-      case 'bn':
-        return 'আপনার হাসপাতাল পরিদর্শন সম্পন্ন হয়েছে। সমস্ত ওষুধ সংগ্রহ করা হয়েছে। ধন্যবাদ এবং আপনার সুস্থতা কামনা করি।';
-      case 'en':
-      default:
-        return 'Your hospital visit is complete. All prescribed medications have been collected. Thank you, wishing you good health.';
-    }
+    return pickLang({
+      en: 'Your hospital visit is complete. Thank you, wishing you good health.',
+      hi: 'आपकी अस्पताल यात्रा पूरी हो गई है। धन्यवाद और आपके अच्छे स्वास्थ्य की कामना करते हैं।',
+      pa: 'ਤੁਹਾਡੀ ਹਸਪਤਾਲ ਯਾਤਰਾ ਪੂਰੀ ਹੋ ਗਈ ਹੈ। ਧੰਨਵਾਦ।',
+      mr: 'तुमची रुग्णालय भेट पूर्ण झाली आहे. धन्यवाद आणि उत्तम आरोग्यासाठी शुभेच्छा.',
+      or: 'ଆପଣଙ୍କ ହସ୍ପିଟାଲ୍ ଯାତ୍ରା ସମ୍ପୂର୍ଣ୍ଣ ହୋଇଛି। ଧନ୍ୟବାଦ।',
+      te: 'మీ ఆసుపత్రి సందర్శన పూర్తయింది. ధన్యవాదాలు.',
+      bn: 'আপনার হাসপাতাল পরিদর্শন সম্পন্ন হয়েছে। ধন্যবাদ।',
+    });
   }
 
-  // 2. Diagnostic Lab Results Ready
-  if (isLabResultsReady) {
-    switch (lang) {
-      case 'hi':
-        return `आपकी प्रयोगशाला जाँच रिपोर्ट तैयार है। कृपया दोबारा डॉक्टर के पास ${roomOrCounter} में जाएँ।`;
-      case 'pa':
-        return `ਤੁਹਾਡੇ ਲੈਬ ਨਤੀਜੇ ਤਿਆਰ ਹਨ। ਕਿਰਪਾ ਕਰਕੇ ਡਾਕਟਰ ਕੋਲ ${roomOrCounter} ਵਿੱਚ ਵਾਪਸ ਜਾਓ।`;
-      case 'mr':
-        return `तुमचा प्रयोगशाळा अहवाल तयार आहे. कृपया पुन्हा डॉक्टरांकडे ${roomOrCounter} मध्ये जा.`;
-      case 'or':
-        return `ଆପଣଙ୍କ ପରୀକ୍ଷା ରିପୋର୍ଟ ପ୍ରସ୍ତୁତ ହୋଇଛି। ଦୟାକରି ଡାକ୍ତରଙ୍କ ପାଖକୁ ${roomOrCounter} କୁ ଯାଆନ୍ତୁ।`;
-      case 'te':
-        return `మీ పరీక్షల నివేదిక సిద్ధంగా ఉంది. దయచేసి తదుపరి సలహా కొరకు ${roomOrCounter} లోని వైద్యుల వద్దకు వెళ్లండి.`;
-      case 'bn':
-        return `আপনার পরীক্ষার রিপোর্ট প্রস্তুত হয়েছে। অনুগ্রহ করে ডাক্তারের কাছে ${roomOrCounter} এ যান।`;
-      case 'en':
-      default:
-        return `Your diagnostic laboratory report is ready. Please return to your doctor in ${roomOrCounter}.`;
-    }
-  }
-
-  // 3. Patient Turn Called (High Priority)
+  // 2. Turn Called (Priority immediate instruction)
   if (isCalled) {
-    switch (lang) {
-      case 'hi':
-        return `टोकन नंबर ${spokenToken}, अब आपकी बारी आ गई है। कृपया तुरंत ${roomOrCounter} में प्रवेश करें।`;
-      case 'pa':
-        return `ਟੋਕਨ ਨੰਬਰ ${spokenToken}, ਹੁਣ ਤੁਹਾਡੀ ਵਾਰੀ ਆ ਗਈ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਤੁਰੰਤ ${roomOrCounter} ਵਿੱਚ ਜਾਓ।`;
-      case 'mr':
-        return `टोकन क्रमांक ${spokenToken}, आता तुमची पाळी आली आहे. कृपया लगेच ${roomOrCounter} मध्ये जा.`;
-      case 'or':
-        return `ବର୍ତ୍ତମାନ ଆପଣଙ୍କ ପାଳି। ଟୋକନ୍ ନମ୍ବର ${spokenToken}, ଦୟାକରି ତୁରନ୍ତ ${roomOrCounter} କୁ ଯାଆନ୍ତୁ।`;
-      case 'te':
-        return `ఇప్పుడు మీ వంతు వచ్చింది. టోకెన్ సంఖ్య ${spokenToken}, దయచేసి వెంటనే ${roomOrCounter} కి వెళ్లండి.`;
-      case 'bn':
-        return `এখন আপনার পালা। টোকেন নম্বর ${spokenToken}, অনুগ্রহ করে অবিলম্বে ${roomOrCounter} এ যান।`;
-      case 'en':
-      default:
-        return `Token number ${spokenToken}, it is now your turn. Please proceed immediately to ${roomOrCounter}.`;
-    }
+    return pickLang({
+      en: `Token number ${spokenToken}, it is now your turn. Please proceed immediately to ${roomOrCounter}.`,
+      hi: `टोकन नंबर ${spokenToken}, अब आपकी बारी आ गई है। कृपया तुरंत ${roomOrCounter} में प्रवेश करें।`,
+      pa: `ਟੋਕਨ ਨੰਬਰ ${spokenToken}, ਹੁਣ ਤੁਹਾਡੀ ਵਾਰੀ ਆ ਗਈ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਤੁਰੰਤ ${roomOrCounter} ਵਿੱਚ ਜਾਓ।`,
+      mr: `टोकन क्रमांक ${spokenToken}, आता तुमची पाळी आली आहे. कृपया लगेच ${roomOrCounter} मध्ये जा.`,
+      or: `ବର୍ତ୍ତମାନ ଆପଣଙ୍କ ପାଳି। ଟୋକନ୍ ନମ୍ବର ${spokenToken}, ଦୟାକରି ତୁରନ୍ତ ${roomOrCounter} କୁ ଯାଆନ୍ତୁ।`,
+      te: `ఇప్పుడు మీ వంతు వచ్చింది. టోకెన్ సంఖ్య ${spokenToken}, దయచేసి వెంటనే ${roomOrCounter} కి వెళ్లండి.`,
+      bn: `এখন আপনার পালা। টোকেন নম্বর ${spokenToken}, অনুগ্রহ করে অবিলম্বে ${roomOrCounter} এ যান।`,
+    });
+  }
+
+  // 3. Return for Final Doctor Review after Pharmacy
+  if (isFinalReview) {
+    return pickLang({
+      en: `Your medicines have been dispensed. Please return for final doctor review at ${roomOrCounter}. Token ${spokenToken}.`,
+      hi: `आपकी दवाइयाँ मिल गई हैं। कृपया अंतिम डॉक्टर समीक्षा के लिए ${roomOrCounter} में लौटें।`,
+      pa: `ਤੁਹਾਡੀਆਂ ਦਵਾਈਆਂ ਮਿਲ ਗਈਆਂ ਹਨ। ਕਿਰਪਾ ਕਰਕੇ ਅੰਤਿਮ ਡਾਕਟਰ ਜਾਂਚ ਲਈ ${roomOrCounter} ਵਿੱਚ ਜਾਓ।`,
+      mr: `तुमची औषधे मिळाली आहेत. कृपया अंतिम डॉक्टर तपासणीसाठी ${roomOrCounter} मध्ये या.`,
+      or: `ଆପଣଙ୍କ ଔଷଧ ମିଳିଯାଇଛି। ଦୟାକରି ଅନ୍ତିମ ଡାକ୍ତରୀ ସମୀକ୍ଷା ପାଇଁ ${roomOrCounter} କୁ ଯାଆନ୍ତୁ।`,
+      te: `మీ మందులు అందజేయబడ్డాయి. దయచేసి తుది డాక్టర్ సమీక్ష కోసం ${roomOrCounter} వద్దకు వెళ్ళండి.`,
+      bn: `আপনার ওষুধ সংগ্রহ করা হয়েছে। অনুগ্রহ করে চূড়ান্ত ডাক্তারের পর্যালোচনার জন্য ${roomOrCounter} এ যান।`,
+    });
+  }
+
+  // 4. Medicines Dispensed
+  if (isPharmacyDispensed) {
+    return pickLang({
+      en: 'Your medicines have been dispensed. Please follow your doctor instructions.',
+      hi: 'आपकी दवाइयाँ दे दी गई हैं। कृपया अपने डॉक्टर के निर्देशों का पालन करें।',
+      pa: 'ਤੁਹਾਡੀਆਂ ਦਵਾਈਆਂ ਦੇ ਦਿੱਤੀਆਂ ਗਈਆਂ ਹਨ। ਕਿਰਪਾ ਕਰਕੇ ਡਾਕਟਰ ਦੀਆਂ ਹਦਾਇਤਾਂ ਦੀ ਪਾਲਣਾ ਕਰੋ।',
+      mr: 'तुमची औषधे देण्यात आली आहेत. कृपया डॉक्टरांच्या सूचनांचे पालन करा.',
+      or: 'ଆପଣଙ୍କ ଔଷଧ ଦିଆଯାଇଛି। ଦୟାକରି ଡାକ୍ତରଙ୍କ ନିର୍ଦ୍ଦେଶ ପାଳନ କରନ୍ତୁ।',
+      te: 'మీ మందులు అందజేయబడ్డాయి. దయచేసి డాక్టర్ సూచనలను పాటించండి.',
+      bn: 'আপনার ওষুধ দেওয়া হয়েছে। অনুগ্রহ করে ডাক্তারের নির্দেশ মেনে চলুন।',
+    });
+  }
+
+  // 5. Proceed to Pharmacy
+  if (isProceedToPharmacy) {
+    return pickLang({
+      en: `Doctor consultation completed. Please proceed to Central Pharmacy with token ${spokenToken}.`,
+      hi: `डॉक्टर परामर्श पूरा हो गया है। कृपया टोकन ${spokenToken} के साथ फार्मेसी जाएँ।`,
+      pa: `ਡਾਕਟਰ ਸਲਾਹ ਪੂਰੀ ਹੋ ਗਈ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਟੋਕਨ ${spokenToken} ਨਾਲ ਫਾਰਮੇਸੀ ਜਾਓ।`,
+      mr: `डॉक्टरांचा सल्ला पूर्ण झाला आहे. कृपया टोकन ${spokenToken} घेऊन फार्मसीमध्ये जा.`,
+      or: `ଡାକ୍ତରଙ୍କ ପରାମର୍ଶ ସମ୍ପୂର୍ଣ୍ଣ ହୋଇଛି। ଦୟାକରି ଟୋକନ୍ ${spokenToken} ସହ ଫାର୍ମାସିକୁ ଯାଆନ୍ତୁ।`,
+      te: `డాక్టర్ సంప్రదింపు పూర్తయింది. దయచేసి టోకెన్ ${spokenToken} తో ఫార్మసీకి వెళ్ళండి.`,
+      bn: `ডাক্তারের পরামর্শ সম্পন্ন হয়েছে। অনুগ্রহ করে টোকেন ${spokenToken} নিয়ে ফার্মেসিতে যান।`,
+    });
+  }
+
+  // 6. Diagnostic Reports Ready -> Return to Doctor
+  if (isLabResultsReady) {
+    return pickLang({
+      en: `Your diagnostic reports are ready. Please return to your doctor at ${roomOrCounter}.`,
+      hi: `आपकी प्रयोगशाला रिपोर्ट तैयार है। कृपया दोबारा डॉक्टर के पास ${roomOrCounter} में जाएँ।`,
+      pa: `ਤੁਹਾਡੀਆਂ ਲੈਬ ਰਿਪੋਰਟਾਂ ਤਿਆਰ ਹਨ। ਕਿਰਪਾ ਕਰਕੇ ਡਾਕਟਰ ਕੋਲ ${roomOrCounter} ਵਿੱਚ ਵਾਪਸ ਜਾਓ।`,
+      mr: `तुमचे तपासणी अहवाल तयार आहेत. कृपया पुन्हा डॉक्टरांकडे ${roomOrCounter} मध्ये जा.`,
+      or: `ଆପଣଙ୍କ ରିପୋର୍ଟ ପ୍ରସ୍ତୁତ ଅଛି। ଦୟାକରି ଡାକ୍ତରଙ୍କ ପାଖକୁ ${roomOrCounter} କୁ ଫେରନ୍ତୁ।`,
+      te: `మీ పరీక్ష నివేదికలు సిద్ధంగా ఉన్నాయి. దయచేసి ${roomOrCounter} లోని డాక్టర్ వద్దకు తిరిగి వెళ్ళండి.`,
+      bn: `আপনার পরীক্ষার রিপোর্ট প্রস্তুত। অনুগ্রহ করে ${roomOrCounter} এ ডাক্তারের কাছে ফিরে যান।`,
+    });
+  }
+
+  // 7. Diagnostic Reports Processing
+  if (isDiagnosticProcessing) {
+    return pickLang({
+      en: 'Your diagnostic reports are being processed. Please wait in the waiting area for updates.',
+      hi: 'आपकी जाँच रिपोर्ट तैयार की जा रही है। कृपया प्रतीक्षा क्षेत्र में प्रतीक्षा करें।',
+      pa: 'ਤੁਹਾਡੀਆਂ ਰਿਪੋਰਟਾਂ ਤਿਆਰ ਕੀਤੀਆਂ ਜਾ ਰਹੀਆਂ ਹਨ। ਕਿਰਪਾ ਕਰਕੇ ਉਡੀਕ ਕਰੋ।',
+      mr: 'तुमचा तपासणी अहवाल तयार केला जात आहे. कृपया प्रतीक्षा करा.',
+      or: `ଆପଣଙ୍କ ରିପୋର୍ଟ ପ୍ରକ୍ରିୟାଧୀନ ଅଛି। ଦୟାକରି ଅପେକ୍ଷା କରନ୍ତୁ।`,
+      te: 'మీ పరీక్ష నివేదికలు ప్రాసెస్ చేయబడుతున్నాయి. దయచేసి వేచి ఉండండి.',
+      bn: 'আপনার রিপোর্ট প্রক্রিয়াধীন রয়েছে। অনুগ্রহ করে অপেক্ষা করুন।',
+    });
+  }
+
+  // 8. Diagnostic Procedure In Progress
+  if (isDiagnosticInProgress) {
+    return pickLang({
+      en: 'Your diagnostic procedure is in progress.',
+      hi: 'आपकी प्रयोगशाला जाँच प्रक्रिया चल रही है।',
+      pa: 'ਤੁਹਾਡੀ ਲੈਬ ਜਾਂਚ ਪ੍ਰਕਿਰਿਆ ਚੱਲ ਰਹੀ ਹੈ।',
+      mr: 'तुमची तपासणी प्रक्रिया सुरू आहे.',
+      or: 'ଆପଣଙ୍କ ପରୀକ୍ଷା ପ୍ରକ୍ରିୟା ଚାଲିଛି।',
+      te: 'మీ పరీక్ష ప్రక్రియ జరుగుతోంది.',
+      bn: 'আপনার পরীক্ষার প্রক্রিয়া চলছে।',
+    });
+  }
+
+  // 9. Proceed to Diagnostic Laboratory
+  if (isProceedToLab) {
+    return pickLang({
+      en: `Doctor consultation completed. Please proceed to Diagnostic Laboratory on ${floor} with token ${spokenToken}.`,
+      hi: `डॉक्टर परामर्श पूरा हुआ। कृपया टोकन ${spokenToken} के साथ ${floor} पर प्रयोगशाला जाएँ।`,
+      pa: `ਡਾਕਟਰ ਸਲਾਹ ਪੂਰੀ ਹੋਈ। ਕਿਰਪਾ ਕਰਕੇ ਟੋਕਨ ${spokenToken} ਨਾਲ ${floor} ਲੈਬ ਵਿੱਚ ਜਾਓ।`,
+      mr: `डॉक्टरांचा सल्ला पूर्ण झाला. कृपया टोकन ${spokenToken} घेऊन ${floor} वरील प्रयोगशाळेत जा.`,
+      or: `ଡାକ୍ତରଙ୍କ ପରାମର୍ଶ ସମ୍ପୂର୍ଣ୍ଣ ହେଲା। ଦୟାକରି ଟୋକନ୍ ${spokenToken} ସହ ଲ୍ୟାବକୁ ଯାଆନ୍ତୁ।`,
+      te: `డాక్టర్ సంప్రదింపు పూర్తయింది. దయచేసి టోకెన్ ${spokenToken} తో ల్యాబ్‌కు వెళ్ళండి.`,
+      bn: `ডাক্তারের পরামর্শ সম্পন্ন। অনুগ্রহ করে টোকেন ${spokenToken} নিয়ে ল্যাবে যান।`,
+    });
   }
 
   // 4. Standard Waiting State (with patients ahead and wait time)

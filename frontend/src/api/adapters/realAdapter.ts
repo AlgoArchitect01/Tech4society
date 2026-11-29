@@ -30,6 +30,14 @@ export class RealFlowCareApi implements FlowCareApiService {
     return res.data;
   }
 
+  async logout(): Promise<void> {
+    try {
+      await apiClient.post('/auth/logout/');
+    } catch {
+      // Clear local session regardless of network hiccup
+    }
+  }
+
   async getCurrentUser(): Promise<User> {
     const res = await apiClient.get('/auth/me/');
     return res.data;
@@ -75,6 +83,11 @@ export class RealFlowCareApi implements FlowCareApiService {
     return res.data;
   }
 
+  async doctorDischargeVisit(visitId: string, payload: { finalNotes?: string; finalInstructions?: string; followUpDate?: string; clinicalOverrideReason?: string }): Promise<any> {
+    const res = await apiClient.post(`/doctor/visits/${visitId}/discharge/`, payload);
+    return res.data;
+  }
+
   async getLaboratoryWorkstation(): Promise<any> {
     const res = await apiClient.get('/laboratory/workstation/');
     return res.data;
@@ -87,6 +100,25 @@ export class RealFlowCareApi implements FlowCareApiService {
 
   async startLaboratoryProcedure(referralId: string, staffName?: string): Promise<{ success: boolean; status: string }> {
     const res = await apiClient.post(`/laboratory/referrals/${referralId}/start-service/`, { staffName });
+    return res.data;
+  }
+
+  async finalizeLaboratoryReferral(referralId: string): Promise<any> {
+    const res = await apiClient.post(`/laboratory/referrals/${referralId}/finalize/`);
+    return res.data;
+  }
+
+  async transitionDiagnosticOrder(orderId: string, payload: { action: string; resultValue?: string; unit?: string; referenceRange?: string; findingsNotes?: string; amendmentReason?: string; reason?: string }): Promise<any> {
+    const res = await apiClient.post(`/laboratory/orders/${orderId}/transition/`, payload);
+    return res.data;
+  }
+
+  async uploadDiagnosticReport(orderId: string, file: File): Promise<any> {
+    const form = new FormData();
+    form.append('file', file);
+    const res = await apiClient.post(`/laboratory/orders/${orderId}/upload-report/`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
     return res.data;
   }
 
@@ -117,6 +149,36 @@ export class RealFlowCareApi implements FlowCareApiService {
 
   async markResultsReady(visitId: string, resultsSummary?: string): Promise<{ success: boolean; status: string; followUpDoctor?: string; roomNumber?: string }> {
     const res = await apiClient.post(`/diagnostics/${visitId}/results-ready/`, { resultsSummary });
+    return res.data;
+  }
+
+  async getPharmacyWorkstation(): Promise<any> {
+    const res = await apiClient.get('/pharmacy/workstation/');
+    return res.data;
+  }
+
+  async acknowledgePrescription(rxId: string): Promise<any> {
+    const res = await apiClient.post(`/pharmacy/prescriptions/${rxId}/acknowledge/`);
+    return res.data;
+  }
+
+  async startPrescriptionVerification(rxId: string): Promise<any> {
+    const res = await apiClient.post(`/pharmacy/prescriptions/${rxId}/start-verification/`);
+    return res.data;
+  }
+
+  async dispensePrescriptionItem(rxId: string, itemId: string, payload: { action: 'DISPENSE' | 'PARTIAL' | 'UNAVAILABLE'; dispensedQuantity?: number; notes?: string }): Promise<any> {
+    const res = await apiClient.post(`/pharmacy/prescriptions/${rxId}/items/${itemId}/dispense/`, payload);
+    return res.data;
+  }
+
+  async completePrescription(rxId: string): Promise<any> {
+    const res = await apiClient.post(`/pharmacy/prescriptions/${rxId}/complete/`);
+    return res.data;
+  }
+
+  async sendPrescriptionForFinalReview(rxId: string, reassignedDoctorId?: string): Promise<any> {
+    const res = await apiClient.post(`/pharmacy/prescriptions/${rxId}/send-final-review/`, { reassignedDoctorId });
     return res.data;
   }
 
@@ -174,6 +236,16 @@ export class RealFlowCareApi implements FlowCareApiService {
 
   async updateAdminDoctor(payload: any): Promise<any> {
     const res = await apiClient.post('/admin/doctors/', payload);
+    return res.data;
+  }
+
+  async getAdminStaffAccounts(): Promise<{ totalEmployees: number; accounts: any[] }> {
+    const res = await apiClient.get('/admin/staff-accounts/');
+    return res.data;
+  }
+
+  async updateAdminStaffAccount(payload: { username: string; isActive?: boolean; resetPassword?: boolean; password?: string }): Promise<any> {
+    const res = await apiClient.post('/admin/staff-accounts/', payload);
     return res.data;
   }
 

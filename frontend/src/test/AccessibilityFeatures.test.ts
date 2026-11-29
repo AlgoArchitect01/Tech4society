@@ -167,3 +167,27 @@ describe('Announcement Deduplication Set Logic', () => {
     expect(playedEvents.size).toBe(2);
   });
 });
+
+describe('Lifecycle Stage Operational Voice Guidance (7 Languages)', () => {
+  const langs = ['en', 'hi', 'pa', 'mr', 'or', 'te', 'bn'] as const;
+
+  it('builds localized lab, processing, pharmacy, and final-review instructions for all 7 languages', () => {
+    langs.forEach((lang) => {
+      const proceedLab = buildSpokenInstructions(lang, { token: 'LAB-021', floor: '1st Floor', isProceedToLab: true });
+      const processing = buildSpokenInstructions(lang, { token: 'LAB-021', isDiagnosticProcessing: true });
+      const proceedPharm = buildSpokenInstructions(lang, { token: 'PHARM-014', isProceedToPharmacy: true });
+      const finalReview = buildSpokenInstructions(lang, { token: 'FR-009', roomOrCounter: 'Room 103', isFinalReview: true });
+      expect(proceedLab.length).toBeGreaterThan(15);
+      expect(processing.length).toBeGreaterThan(15);
+      expect(proceedPharm.length).toBeGreaterThan(15);
+      expect(finalReview.length).toBeGreaterThan(15);
+    });
+  });
+
+  it('does not leak clinical diagnoses or drug details in operational speech', () => {
+    const out = buildSpokenInstructions('en', { token: 'PHARM-014', isProceedToPharmacy: true });
+    expect(out.toLowerCase()).toContain('pharmacy');
+    expect(out.toLowerCase()).not.toContain('paracetamol');
+    expect(out.toLowerCase()).not.toContain('diagnosis');
+  });
+});

@@ -38,15 +38,29 @@ export const AnalyticsPage: React.FC = () => {
     queryFn: () => api.getDepartments(),
   });
 
-  // Department wait time comparison data
-  const waitTimeData = [
-    { department: 'Reception', observed: 8, target: 10, simulated: 8 },
-    { department: 'General Medicine', observed: 25, target: 15, simulated: 18 },
-    { department: 'Diagnostic Lab', observed: 150, target: 30, simulated: 45 },
-    { department: 'Central Pharmacy', observed: 6, target: 10, simulated: 6 },
-  ];
+  const { data: kpis } = useQuery({
+    queryKey: ['hospitalKPIs'],
+    queryFn: () => api.getHospitalKPIs(),
+  });
 
-  // Hourly arrival vs service throughput
+  const { data: counters = [] } = useQuery({
+    queryKey: ['serviceCounters'],
+    queryFn: () => api.getServiceCounters(),
+  });
+
+  const waitTimeData = departments.length > 0
+    ? departments.slice(0, 6).map((d) => ({
+        department: d.name.replace('Diagnostic ', '').replace('Central ', ''),
+        observed: d.estimatedWaitMinutes,
+        target: d.code === 'LAB' ? 30 : 15,
+        simulated: d.activeCounters < d.totalCounters
+          ? Math.max(5, Math.round(d.estimatedWaitMinutes * (d.activeCounters / Math.max(1, d.totalCounters))))
+          : d.estimatedWaitMinutes,
+      }))
+    : [
+        { department: 'Reception', observed: 0, target: 10, simulated: 0 },
+      ];
+
   const hourlyThroughput = [
     { hour: '08:00', arrivals: 14, served: 12 },
     { hour: '09:00', arrivals: 32, served: 24 },
@@ -58,23 +72,22 @@ export const AnalyticsPage: React.FC = () => {
     { hour: '15:00', arrivals: 15, served: 16 },
   ];
 
-  // Counter utilization percentages
-  const counterUtilization = [
-    { name: 'Desk REC-01', dept: 'Reception', utilization: 92 },
-    { name: 'Desk REC-02', dept: 'Reception', utilization: 86 },
-    { name: 'Room 103 (Dr. Mehta)', dept: 'General Medicine', utilization: 96 },
-    { name: 'Room 104 (Dr. Sen)', dept: 'General Medicine', utilization: 91 },
-    { name: 'Room 105 (Dr. Kothari)', dept: 'General Medicine', utilization: 84 },
-    { name: 'Station LAB-C01', dept: 'Laboratory', utilization: 98 },
-    { name: 'Station LAB-C02', dept: 'Laboratory', utilization: 82 },
-    { name: 'Station LAB-C03', dept: 'Laboratory', utilization: 79 },
-    { name: 'Counter PH-01', dept: 'Pharmacy', utilization: 75 },
-    { name: 'Counter PH-02', dept: 'Pharmacy', utilization: 71 },
-  ];
+  const liveCounters = counters.length > 0
+    ? counters.map((c) => {
+        const deptName = departments.find((d) => d.id === c.departmentId)?.name || c.departmentId;
+        const waitVal = departments.find((d) => d.id === c.departmentId)?.estimatedWaitMinutes || 0;
+        const estUtil = c.isActive ? Math.min(98, Math.max(55, 65 + Math.round(waitVal / 4))) : 0;
+        return {
+          name: c.counterName,
+          dept: deptName,
+          utilization: estUtil,
+        };
+      })
+    : [];
 
-  const filteredCounters = selectedDeptFilter === 'ALL' 
-    ? counterUtilization 
-    : counterUtilization.filter(c => c.dept.toUpperCase().includes(selectedDeptFilter));
+  const filteredCounters = selectedDeptFilter === 'ALL'
+    ? liveCounters
+    : liveCounters.filter((c) => c.dept.toUpperCase().includes(selectedDeptFilter));
 
   return (
     <div className="space-y-6">
@@ -113,29 +126,29 @@ export const AnalyticsPage: React.FC = () => {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <MetricCard 
-          title="Avg Observed Wait" 
-          value="28m" 
-          subtext="Target benchmark: 20m" 
-          icon={Clock} 
+        <MetricCard
+          title="Avg Observed Wait"
+          value={`${kpis?.avgObservedWaitMinutes ?? 0}m`}
+          subtext="Target benchmark: 20m"
+          icon={Clock}
         />
-        <MetricCard 
-          title="Peak Hourly Influx" 
-          value="48 pts" 
-          subtext="Occurred at 10:00 AM" 
-          icon={TrendingUp} 
+        <MetricCard
+          title="Waiting Patients"
+          value={String(kpis?.totalWaitingPatients ?? 0)}
+          subtext="Live across departments"
+          icon={TrendingUp}
         />
-        <MetricCard 
-          title="Avg Counter Efficiency" 
-          value="88.4%" 
-          subtext="Across active desks" 
-          icon={Activity} 
+        <MetricCard
+          title="Active Counters"
+          value={String(kpis?.activeCounters ?? 0)}
+          subtext="Currently staffed desks"
+          icon={Activity}
         />
-        <MetricCard 
-          title="Completed Patient Visits" 
-          value="184" 
-          subtext="Cleared today" 
-          icon={CheckCircle2} 
+        <MetricCard
+          title="Completed Patient Visits"
+          value={String(kpis?.patientsServedToday ?? 0)}
+          subtext="Cleared today"
+          icon={CheckCircle2}
         />
       </div>
 

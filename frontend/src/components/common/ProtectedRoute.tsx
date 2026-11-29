@@ -2,7 +2,7 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
-import { ShieldAlert } from 'lucide-react';
+import { ShieldAlert, Loader2 } from 'lucide-react';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -10,8 +10,19 @@ interface ProtectedRouteProps {
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles }) => {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, isLoadingSession } = useAuth();
   const location = useLocation();
+
+  if (isLoadingSession) {
+    return (
+      <div className="min-h-[400px] flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-clinical-secondary">
+          <Loader2 className="w-8 h-8 animate-spin text-clinical-blue" />
+          <span className="text-xs font-medium">Verifying staff session...</span>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAuthenticated || !user) {
     return <Navigate to="/login" state={{ from: location }} replace />;

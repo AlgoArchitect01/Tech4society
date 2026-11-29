@@ -26,7 +26,10 @@ import {
   Search,
   ExternalLink,
   Flame,
-  Ambulance
+  Ambulance,
+  KeyRound,
+  UserCheck,
+  UserX
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -42,9 +45,11 @@ import {
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'DOCTORS' | 'FORECAST' | 'AUDIT_LOGS' | 'FEEDBACK'>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'DOCTORS' | 'STAFF_ACCOUNTS' | 'FORECAST' | 'AUDIT_LOGS' | 'FEEDBACK'>('OVERVIEW');
   const [selectedAuditFilter, setSelectedAuditFilter] = useState('');
   const [forecastTimeframe, setForecastTimeframe] = useState<number>(30);
+  const [rotatedCredential, setRotatedCredential] = useState<{ username: string; password: string } | null>(null);
+  const [accountNotice, setAccountNotice] = useState<string | null>(null);
 
   const { data: kpis } = useQuery({
     queryKey: ['hospitalKPIs'],
@@ -86,6 +91,29 @@ export const AdminDashboardPage: React.FC = () => {
     queryKey: ['feedbackAnalytics'],
     queryFn: () => api.getFeedbackAnalytics(),
     refetchInterval: 8000,
+  });
+
+  const { data: staffAccountsData, refetch: refetchStaffAccounts } = useQuery({
+    queryKey: ['adminStaffAccounts'],
+    queryFn: () => api.getAdminStaffAccounts(),
+  });
+
+  const updateStaffAccountMutation = useMutation({
+    mutationFn: (payload: { username: string; isActive?: boolean; resetPassword?: boolean }) =>
+      api.updateAdminStaffAccount(payload),
+    onSuccess: (res: any) => {
+      const pw = res?.generatedPassword || res?.temporaryGeneratedPassword;
+      if (pw) {
+        setRotatedCredential({ username: res.username, password: pw });
+        setAccountNotice(`Password rotated for ${res.username}. Copy it now; it is shown only once.`);
+      } else {
+        setAccountNotice(`Account status updated for ${res?.username}.`);
+      }
+      refetchStaffAccounts();
+    },
+    onError: (err: any) => {
+      setAccountNotice(err?.message || 'Unable to update staff account.');
+    },
   });
 
   const updateDoctorStatusMutation = useMutation({
@@ -148,6 +176,7 @@ export const AdminDashboardPage: React.FC = () => {
         {[
           { id: 'OVERVIEW', label: 'Command Center Overview', icon: LayoutDashboard },
           { id: 'DOCTORS', label: `Doctor Roster (${doctorRoster.length})`, icon: Stethoscope },
+          { id: 'STAFF_ACCOUNTS', label: `Employee Accounts (${staffAccountsData?.totalEmployees ?? 0})`, icon: KeyRound },
           { id: 'FORECAST', label: 'Proactive Congestion Forecast', icon: Clock },
           { id: 'AUDIT_LOGS', label: 'Administrative Audit Logs', icon: ShieldCheck },
           { id: 'FEEDBACK', label: 'Quality & Feedback Analytics', icon: Star },
@@ -208,37 +237,37 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
             <MetricCard
               title="Active Visits"
-              value={kpis?.totalActiveVisits || 58}
+              value={kpis?.totalActiveVisits ?? 0}
               subtext="In hospital today"
               icon={Users}
             />
             <MetricCard
               title="Waiting Patients"
-              value={kpis?.totalWaitingPatients || 42}
+              value={kpis?.totalWaitingPatients ?? 0}
               subtext="Across all departments"
               icon={Clock}
             />
             <MetricCard
               title="Avg Wait Time"
-              value={`${kpis?.avgObservedWaitMinutes || 28}m`}
+              value={`${kpis?.avgObservedWaitMinutes ?? 0}m`}
               subtext="Observed hospital-wide"
               icon={Clock}
             />
             <MetricCard
               title="Doctors on Duty"
-              value={String(doctorRoster.filter((d: any) => d.dutyStatus === 'AVAILABLE').length || 12)}
-              subtext={`Total roster: ${doctorRoster.length || 15}`}
+              value={String(doctorRoster.filter((d: any) => d.dutyStatus === 'AVAILABLE').length)}
+              subtext={`Total roster: ${doctorRoster.length}`}
               icon={Stethoscope}
             />
             <MetricCard
               title="Active Counters"
-              value={kpis?.activeCounters || 8}
+              value={kpis?.activeCounters ?? 0}
               subtext="Service stations open"
               icon={Layers}
             />
             <MetricCard
               title="Congested Depts"
-              value={kpis?.congestedDepartmentsCount || 1}
+              value={kpis?.congestedDepartmentsCount ?? 0}
               subtext="Requiring attention"
               icon={AlertTriangle}
               className={kpis?.congestedDepartmentsCount ? 'border-amber-300' : ''}
@@ -274,6 +303,36 @@ export const AdminDashboardPage: React.FC = () => {
               icon={Ambulance}
               className={(kpis?.emergencyTransfersCount || 0) > 0 ? 'border-red-400 bg-red-50/20' : ''}
             />
+          </div>
+
+          {/* Complete Lifecycle Stage Flow Monitor (Live Database Counts) */}
+          <div className="bg-clinical-white border border-clinical-border rounded-xl p-5 shadow-subtle space-y-3">
+            <div className="flex items-center justify-between border-b border-clinical-border pb-2.5">
+              <div>
+                <h2 className="text-sm font-bold text-clinical-navy">End-to-End Patient Lifecycle Stage Monitor</h2>
+                <span className="text-xs text-clinical-secondary">Live stage distribution across clinical consultation, lab diagnostics, pharmacy, final review, and completed discharges</span>
+              </div>
+              <span className="text-[11px] font-mono text-clinical-teal font-semibold">Live Sync: {(kpis as any)?.lastRefreshedAt || 'Active'}</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              {[
+                { label: 'Waiting Initial Doctor', val: (kpis as any)?.waitingInitialDoctors ?? 0, tone: 'bg-slate-50 border-slate-200 text-clinical-navy' },
+                { label: 'In Active Consultation', val: (kpis as any)?.inConsultation ?? 0, tone: 'bg-blue-50 border-blue-200 text-blue-900' },
+                { label: 'Waiting for Lab', val: (kpis as any)?.waitingLaboratory ?? 0, tone: 'bg-amber-50 border-amber-200 text-amber-900' },
+                { label: 'Diagnostics In Progress', val: (kpis as any)?.diagnosticsInProgress ?? 0, tone: 'bg-amber-50 border-amber-200 text-amber-900' },
+                { label: 'Lab Reports Pending', val: (kpis as any)?.diagnosticReportsPending ?? 0, tone: 'bg-amber-50 border-amber-200 text-amber-900' },
+                { label: 'Awaiting Report Review', val: (kpis as any)?.awaitingReportReview ?? 0, tone: 'bg-purple-50 border-purple-200 text-purple-900' },
+                { label: 'Waiting for Pharmacy', val: (kpis as any)?.waitingPharmacy ?? 0, tone: 'bg-teal-50 border-teal-200 text-teal-900' },
+                { label: 'Rx Dispensing Workload', val: (kpis as any)?.medicationDispensingWorkload ?? 0, tone: 'bg-teal-50 border-teal-200 text-teal-900' },
+                { label: 'Awaiting Final Doctor Review', val: (kpis as any)?.awaitingFinalReview ?? 0, tone: 'bg-indigo-50 border-indigo-200 text-indigo-900' },
+                { label: 'Completed Hospital Visits', val: (kpis as any)?.completedHospitalVisits ?? kpis?.patientsServedToday ?? 0, tone: 'bg-emerald-50 border-emerald-200 text-emerald-900' },
+              ].map((st) => (
+                <div key={st.label} className={`p-3 rounded-lg border ${st.tone}`}>
+                  <span className="text-[11px] font-medium block truncate">{st.label}</span>
+                  <span className="text-xl font-black mt-0.5 block">{st.val}</span>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Department Breakdown Table & Hourly Load Chart */}
@@ -719,6 +778,88 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2B: EMPLOYEE ACCOUNTS */}
+      {activeTab === 'STAFF_ACCOUNTS' && (
+        <div className="bg-clinical-white border border-clinical-border rounded-xl p-6 shadow-subtle space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-clinical-border">
+            <div>
+              <h2 className="text-sm font-bold text-clinical-navy">
+                Hospital Employee Authentication Directory ({staffAccountsData?.totalEmployees ?? 0} Accounts)
+              </h2>
+              <p className="text-xs text-clinical-secondary">
+                Individual Django user accounts with hashed credentials, role isolation, activation controls, and one-time password rotation.
+              </p>
+            </div>
+          </div>
+
+          {accountNotice && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900">
+              <div className="font-semibold">{accountNotice}</div>
+              {rotatedCredential && (
+                <div className="mt-1 font-mono bg-white border border-blue-200 rounded px-2.5 py-1.5 inline-block">
+                  Username: <strong>{rotatedCredential.username}</strong> • New Temporary Password: <strong>{rotatedCredential.password}</strong>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-clinical-secondary font-bold">
+                  <th className="py-2.5 pr-4">Employee</th>
+                  <th className="py-2.5 px-3">Username</th>
+                  <th className="py-2.5 px-3">Role</th>
+                  <th className="py-2.5 px-3">Department</th>
+                  <th className="py-2.5 px-3 text-center">Status</th>
+                  <th className="py-2.5 pl-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(staffAccountsData?.accounts || []).map((acc: any) => (
+                  <tr key={acc.username} className="hover:bg-slate-50/60">
+                    <td className="py-2.5 pr-4 font-semibold text-clinical-navy">
+                      {acc.name || acc.fullName}
+                      <span className="block text-[10px] font-mono text-clinical-secondary">{acc.employeeId}</span>
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-slate-700">{acc.username}</td>
+                    <td className="py-2.5 px-3">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">
+                        {acc.role}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-clinical-secondary">{acc.departmentName || acc.departmentId || '—'}</td>
+                    <td className="py-2.5 px-3 text-center">
+                      <StatusBadge status={acc.isActive ? 'AVAILABLE' : 'CANCELLED'} size="sm" />
+                    </td>
+                    <td className="py-2.5 pl-3 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => updateStaffAccountMutation.mutate({ username: acc.username, isActive: !acc.isActive })}
+                        disabled={updateStaffAccountMutation.isPending}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                      >
+                        {acc.isActive ? <UserX className="w-3 h-3 text-red-600" /> : <UserCheck className="w-3 h-3 text-emerald-600" />}
+                        <span>{acc.isActive ? 'Deactivate' : 'Activate'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateStaffAccountMutation.mutate({ username: acc.username, resetPassword: true })}
+                        disabled={updateStaffAccountMutation.isPending}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[11px] font-semibold text-clinical-blue"
+                      >
+                        <KeyRound className="w-3 h-3" />
+                        <span>Rotate Password</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

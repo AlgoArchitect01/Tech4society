@@ -495,8 +495,60 @@ class MockFlowCareApi implements FlowCareApiService {
     };
   }
 
+  async logout(): Promise<void> {
+    return;
+  }
+
   async getCurrentUser(): Promise<User> {
     return this.currentUser;
+  }
+
+  async getAdminStaffAccounts(): Promise<{ totalEmployees: number; accounts: any[] }> {
+    return { totalEmployees: this.users.length, accounts: [] };
+  }
+
+  async updateAdminStaffAccount(payload: { username: string; isActive?: boolean; resetPassword?: boolean; password?: string }): Promise<any> {
+    return { success: true, username: payload.username, isActive: payload.isActive ?? true };
+  }
+
+  async doctorDischargeVisit(visitId: string, _payload: any): Promise<any> {
+    return { success: true, visitId, visitStatus: 'COMPLETED', dischargeStatus: 'AUTHORIZED' };
+  }
+
+  async finalizeLaboratoryReferral(_referralId: string): Promise<any> {
+    return { success: true, status: 'RESULTS_READY' };
+  }
+
+  async transitionDiagnosticOrder(orderId: string, payload: any): Promise<any> {
+    return { success: true, order: { id: orderId, status: payload.action } };
+  }
+
+  async uploadDiagnosticReport(orderId: string, file: File): Promise<any> {
+    return { success: true, order: { id: orderId, reportFilename: file.name } };
+  }
+
+  async getPharmacyWorkstation(): Promise<any> {
+    return { myEmployee: { name: this.currentUser.name, role: 'PHARMACY_STAFF', departmentName: 'Central Pharmacy' }, prescriptions: [], metrics: {} };
+  }
+
+  async acknowledgePrescription(rxId: string): Promise<any> {
+    return { success: true, prescription: { id: rxId, status: 'ACKNOWLEDGED' } };
+  }
+
+  async startPrescriptionVerification(rxId: string): Promise<any> {
+    return { success: true, prescription: { id: rxId, status: 'IN_VERIFICATION' } };
+  }
+
+  async dispensePrescriptionItem(rxId: string, _itemId: string, _payload: any): Promise<any> {
+    return { success: true, prescription: { id: rxId, status: 'DISPENSED' } };
+  }
+
+  async completePrescription(rxId: string): Promise<any> {
+    return { success: true, prescription: { id: rxId, status: 'DISPENSED' } };
+  }
+
+  async sendPrescriptionForFinalReview(rxId: string): Promise<any> {
+    return { success: true, prescription: { id: rxId, finalReviewRequested: true } };
   }
 
   async registerVisit(payload: RegisterVisitPayload): Promise<RegisterVisitResponse> {

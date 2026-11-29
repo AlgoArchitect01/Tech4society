@@ -330,6 +330,76 @@ OPENAPI_SPEC = {
                     "200": {"description": "Audit log entries list."}
                 }
             }
+        },
+        "/laboratory/workstation/": {
+            "get": {
+                "summary": "Diagnostic Laboratory Workstation Queue & Multi-Test Orders",
+                "description": "Returns authenticated lab employee profile, STAT/Urgent/Routine referrals, granular DiagnosticTestOrder statuses, and counters.",
+                "responses": {"200": {"description": "Laboratory workstation payload."}}
+            }
+        },
+        "/laboratory/orders/{order_id}/transition/": {
+            "post": {
+                "summary": "Transition Individual Diagnostic Test Order & Finalize Report",
+                "description": "Supports START_PROCESSING, SAMPLE_COLLECTED, ENTER_RESULTS, FINALIZE_REPORT, AMEND_REPORT, CANCEL, RESCHEDULE.",
+                "responses": {"200": {"description": "Updated test order."}}
+            }
+        },
+        "/laboratory/orders/{order_id}/upload-report/": {
+            "post": {
+                "summary": "Upload Diagnostic Report File",
+                "description": "Multipart upload of synthetic diagnostic report (PDF, TXT, CSV, PNG, JPG <= 5MB) to protected storage.",
+                "responses": {"200": {"description": "Uploaded report metadata."}}
+            }
+        },
+        "/diagnostics/reports/{order_id}/download/": {
+            "get": {
+                "summary": "Download Protected Diagnostic Report",
+                "description": "Requires authenticated clinical staff session OR matching patient visit accessToken.",
+                "responses": {"200": {"description": "Binary file stream."}}
+            }
+        },
+        "/laboratory/referrals/{referral_id}/finalize/": {
+            "post": {
+                "summary": "Finalize Lab Referral & Notify Referring Doctor",
+                "description": "Validates all active test orders are RESULTS_READY, closes Lab stage, and creates Doctor Round 2 follow-up queue.",
+                "responses": {"200": {"description": "Follow-up token created."}, "409": {"description": "Unresolved test orders remain."}}
+            }
+        },
+        "/pharmacy/workstation/": {
+            "get": {
+                "summary": "Pharmacy Workstation & Structured Prescriptions",
+                "description": "Returns authenticated pharmacist details, prescriptions, line items, dispensing records, and workload counts.",
+                "responses": {"200": {"description": "Pharmacy workstation payload."}}
+            }
+        },
+        "/pharmacy/prescriptions/{rx_id}/items/{item_id}/dispense/": {
+            "post": {
+                "summary": "Record Medication Dispense / Partial / Unavailable",
+                "description": "Updates individual item dispensing quantity/status without modifying doctor-ordered dosage.",
+                "responses": {"200": {"description": "Updated prescription."}}
+            }
+        },
+        "/pharmacy/prescriptions/{rx_id}/complete/": {
+            "post": {
+                "summary": "Complete Pharmacy Stage",
+                "description": "Validates all items verified/resolved and closes Pharmacy stage without prematurely discharging final-review visits.",
+                "responses": {"200": {"description": "Pharmacy stage completed."}}
+            }
+        },
+        "/pharmacy/prescriptions/{rx_id}/send-final-review/": {
+            "post": {
+                "summary": "Forward Patient for Final Doctor Review",
+                "description": "Activates Round 3 Final Review queue for the authorized follow-up physician.",
+                "responses": {"200": {"description": "Final review queue entry created."}}
+            }
+        },
+        "/doctor/visits/{visit_id}/discharge/": {
+            "post": {
+                "summary": "Complete Final Review & Authorize Discharge",
+                "description": "Doctor-only endpoint enforcing premature discharge validation (or clinical override reason) before completing hospital visit.",
+                "responses": {"200": {"description": "Visit completed & discharged."}, "409": {"description": "Unresolved diagnostic/pharmacy blockers."}}
+            }
         }
     }
 }

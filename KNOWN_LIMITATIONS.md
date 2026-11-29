@@ -40,3 +40,15 @@ This document provides transparent, defensible documentation of platform boundar
 - **Context**: The hospital navigation system uses a 2D topological Dijkstra graph to compute corridor paths, elevator transfers, and wheelchair-accessible routes.
 - **Design Choice**: FlowCare purposefully does not require physical Bluetooth Low Energy (BLE) beacons or Ultra-Wideband (UWB) sensors.
 - **Justification**: This hardware-independent approach allows public hospitals in low-resource settings to implement digital wayfinding immediately using simple printed QR checkpoint signs at corridor junctions.
+
+---
+
+## 6. Discrete-Event Simulation Model Assumptions
+- **Context**: The SimPy engine (`backend/hospital/simulation.py`) provides hypothetical decision-support clearance and wait estimates (`isHypotheticalEstimate: true`).
+- **Assumptions**: Simulated service times are bounded (`1–100` counters, `<= 5000` waiting patients, positive mean duration `<= 480` min) and model uniform processing capacity over an adaptive horizon rather than dynamic multi-department stochastic routing feedback loops. Results should be reviewed alongside real-time physical `ServiceCounter` and `Staff` constraints before approving resource changes.
+
+---
+
+## 7. Analytics Page Trend Visualizations & Single-Process Rate Limiting
+- **Analytics Charts**: While department KPIs, wait-time comparisons, and counter utilization bars on `/admin/analytics` query live backend endpoints (`/departments/`, `/admin/dashboard/`, `/admin/counters/`), the Hourly Flow Balance area chart uses representative hospital diurnal curve samples where granular historical time-series telemetry is absent.
+- **Login Rate Limiter Scope**: Failed login throttling (`10` failures per `60s`) operates per worker process in memory; multi-worker production clusters would benefit from shared Redis cache backing for cross-worker rate limits.

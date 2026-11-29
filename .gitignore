@@ -52,6 +52,10 @@ backend/.env.*
 *handover*
 *.local
 
+# Protected diagnostic report uploads
+protected_media/
+backend/protected_media/
+
 # Database & SQLite files (Strictly excluded for privacy & reproducible seeding)
 *.sqlite3
 *.sqlite3-journal

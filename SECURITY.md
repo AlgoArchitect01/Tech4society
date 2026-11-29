@@ -12,17 +12,18 @@ FlowCare implements architectural **Privacy-by-Design** and minimum-necessary da
 
 ---
 
-## 2. Secrets Management & Environment Isolation
-- **No Hardcoded Credentials**: The codebase contains zero hardcoded administrator or database passwords. Demonstration accounts do not have hardcoded passwords in client components.
+## 2. Authentication, RBAC & Secrets Management
+- **Individual Hashed Staff Credentials**: Every doctor, specialist, receptionist, laboratory technician, pharmacy staff member, support staff, and administrator authenticates against a Django `User` account (`PBKDF2-SHA256`) with a unique username and individually generated random password. There are no hardcoded fallback passwords or client-side default logins.
+- **Database-Backed Session Tokens (`StaffSession`)**: Logins issue cryptographically random `fc_...` bearer tokens stored in `hospital_staffsession` with 12-hour TTL, explicit revocation on `/auth/logout/`, automatic revocation on deactivation or password rotation, and in-memory failed-login rate limiting (`429 Too Many Requests` after 10 failures in 60s).
+- **Strict Role-Based & Ownership Enforcement**: Backend decorators (`require_roles`) enforce role boundaries across clinical, lab, pharmacy, reception, simulation, and admin APIs. Doctors may only operate their own personal patient queue (`403 Forbidden` on cross-doctor access or clinical actions by non-doctors).
 - **Environment Separation**: Cryptographic secret keys (`DJANGO_SECRET_KEY`), debug flags (`DJANGO_DEBUG`), and permitted hosts (`DJANGO_ALLOWED_HOSTS`) are isolated via environment variables.
-- **Excluded Sensitive Files**: Local SQLite databases (`*.sqlite3`), environment files (`.env`), logs, and credentials are strictly excluded via `.gitignore`.
-- **Safe Templates**: `.env.example` templates with sanitized defaults are committed for reproducible developer onboarding.
+- **Excluded Sensitive Files**: Local SQLite databases (`*.sqlite3`), credential handover exports, environment files (`.env`), and logs are strictly excluded via `.gitignore`.
 
 ---
 
 ## 3. Concurrency Protection & Transaction Atomicity
-- **Double-Booking Prevention**: The appointment reservation workflow runs under Django's `@transaction.atomic` with optimistic lock checks, rejecting conflicting bookings for the same doctor, date, and slot with an `HTTP 409 Conflict`.
-- **Idempotent Capacity Approvals**: Reallocations derived from SimPy capacity simulations use `select_for_update()` to ensure duplicate approvals from concurrent administrator sessions are rejected idempotently.
+- **Double-Booking Prevention**: The appointment reservation workflow runs under Django's `@transaction.atomic` and is backed by a database conditional `UniqueConstraint` (`unique_active_appointment_slot` on `doctor`, `appointment_date`, `time_slot` for `BOOKED`/`CHECKED_IN` rows), catching race-condition `IntegrityError` failures and returning `HTTP 409 Conflict`.
+- **Idempotent Capacity Approvals**: Reallocations derived from SimPy capacity simulations use `select_for_update()` and verify physical `ServiceCounter` equipment availability before activating stations.
 
 ---
 

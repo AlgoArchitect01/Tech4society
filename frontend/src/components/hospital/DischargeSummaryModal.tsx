@@ -6,24 +6,50 @@ interface DischargeSummaryProps {
   isOpen: boolean;
   onClose: () => void;
   patientName?: string;
+  patientAge?: number;
+  patientGender?: string;
   patientId?: string;
   visitId?: string;
   doctorName?: string;
+  dischargeSummary?: {
+    visitId?: string;
+    visitStatus?: string;
+    dischargeStatus?: string;
+    dischargedBy?: string;
+    registrationDateTime?: string;
+    completedAt?: string;
+    visitReason?: string;
+    clinicalNotes?: string;
+    consultedDoctors?: string[];
+    diagnosticServices?: any[];
+    medications?: any[];
+    pharmacyStatus?: string;
+    finalInstructions?: string;
+    followUpDate?: string;
+  };
 }
 
 export const DischargeSummaryModal: React.FC<DischargeSummaryProps> = ({
   isOpen,
   onClose,
-  patientName = 'Rahul Sharma',
-  patientId = 'PT-1001',
-  visitId = 'VIS-2026-0001',
-  doctorName = 'Dr. Ramesh Mehta',
+  patientName = 'Patient',
+  patientAge,
+  patientGender,
+  patientId = '',
+  visitId = '',
+  doctorName = 'Attending Physician',
+  dischargeSummary,
 }) => {
   if (!isOpen) return null;
 
   const handlePrint = () => {
     window.print();
   };
+
+  const isAuthorizedDischarge = dischargeSummary?.dischargeStatus === 'AUTHORIZED' || dischargeSummary?.visitStatus === 'COMPLETED';
+  const doctorsList = dischargeSummary?.consultedDoctors?.length ? dischargeSummary.consultedDoctors : [doctorName];
+  const diagList = dischargeSummary?.diagnosticServices || [];
+  const medList = dischargeSummary?.medications || [];
 
   return (
     <div className="fixed inset-0 z-50 bg-clinical-navy/50 flex items-center justify-center p-4 overflow-y-auto">
@@ -33,7 +59,7 @@ export const DischargeSummaryModal: React.FC<DischargeSummaryProps> = ({
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-clinical-blue" />
             <span className="text-xs font-bold text-clinical-navy uppercase tracking-wider">
-              Clinical Visit & Discharge Summary
+              Authorized Hospital Visit & Discharge Summary
             </span>
           </div>
 
@@ -62,17 +88,24 @@ export const DischargeSummaryModal: React.FC<DischargeSummaryProps> = ({
               <FlowCareLogo size="lg" showTagline />
               <p className="text-[11px] text-clinical-secondary mt-1">
                 FlowCare Central Hospital • Multi-Specialty Operations<br />
-                National Healthcare Campus, Wing A • Emergency: 108 • OPD: Ext 100
+                Authenticated Visit Record • Authorized Digital Summary
               </p>
             </div>
 
             <div className="text-right">
               <span className="text-xs font-mono font-bold px-2.5 py-1 bg-clinical-ice border border-slate-200 rounded text-clinical-blue inline-block">
-                OPD DISCHARGE SHEET
+                {isAuthorizedDischarge ? 'OPD DISCHARGE SUMMARY' : 'ACTIVE VISIT RECORD'}
               </span>
               <p className="text-[11px] text-clinical-secondary mt-1.5">
-                Date: {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}<br />
-                Status: <strong className="text-clinical-normal">Completed & Cleared</strong>
+                Registered: {dischargeSummary?.registrationDateTime || new Date().toLocaleDateString('en-GB')}<br />
+                Status: <strong className={isAuthorizedDischarge ? 'text-clinical-normal' : 'text-clinical-blue'}>
+                  {isAuthorizedDischarge ? 'Completed & Authorized' : (dischargeSummary?.visitStatus || 'IN_PROGRESS')}
+                </strong>
+                {dischargeSummary?.completedAt && (
+                  <>
+                    <br />Completed: <strong>{dischargeSummary.completedAt}</strong>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -85,110 +118,120 @@ export const DischargeSummaryModal: React.FC<DischargeSummaryProps> = ({
             </div>
             <div>
               <span className="text-clinical-secondary block text-[10px] uppercase">Age / Gender</span>
-              <span className="font-semibold text-clinical-navy">24 Years • Male</span>
+              <span className="font-semibold text-clinical-navy">
+                {patientAge ? `${patientAge} Years` : 'Adult'} • {patientGender || 'N/A'}
+              </span>
             </div>
             <div>
               <span className="text-clinical-secondary block text-[10px] uppercase">Patient ID</span>
-              <span className="font-mono font-bold text-clinical-navy">{patientId}</span>
+              <span className="font-mono font-bold text-clinical-navy">{patientId || '—'}</span>
             </div>
             <div>
               <span className="text-clinical-secondary block text-[10px] uppercase">Visit Reference</span>
-              <span className="font-mono font-bold text-clinical-blue">{visitId}</span>
+              <span className="font-mono font-bold text-clinical-blue">{visitId || '—'}</span>
             </div>
           </div>
 
           {/* Clinical Consultation Notes */}
           <div className="space-y-2 text-xs">
             <h4 className="font-bold uppercase tracking-wider text-clinical-secondary text-[11px] border-b border-slate-200 pb-1">
-              1. Primary Consultation & Diagnosis
+              1. Attending Clinical Team & Consultation Summary
             </h4>
-            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1">
-              <div className="flex justify-between">
-                <span className="font-semibold text-clinical-navy">Attending Physician:</span>
-                <span>{doctorName} (General Medicine)</span>
+            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1.5">
+              <div>
+                <span className="font-semibold text-clinical-navy">Consulted Doctor(s): </span>
+                <span>{doctorsList.join(', ')}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="font-semibold text-clinical-navy">Presenting Complaints:</span>
-                <span>High-grade fever with chills, fatigue, persistent cephalalgia</span>
+              <div>
+                <span className="font-semibold text-clinical-navy">Reason for Visit: </span>
+                <span>{dischargeSummary?.visitReason || 'Outpatient clinical consultation'}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="font-semibold text-clinical-navy">Provisional Diagnosis:</span>
-                <span className="font-bold text-clinical-blue">Acute Febrile Illness / Viral Pyrexia (Dengue Excluded)</span>
-              </div>
+              {dischargeSummary?.clinicalNotes && (
+                <div>
+                  <span className="font-semibold text-clinical-navy">Recorded Clinical Notes: </span>
+                  <span className="text-slate-700">{dischargeSummary.clinicalNotes}</span>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Diagnostic Lab Tests */}
           <div className="space-y-2 text-xs">
             <h4 className="font-bold uppercase tracking-wider text-clinical-secondary text-[11px] border-b border-slate-200 pb-1">
-              2. Diagnostic Laboratory Clearance
+              2. Diagnostic Services & Report Availability
             </h4>
-            <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/40 text-emerald-950 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">Complete Blood Count (CBC) & Hematology:</span>
-                <span className="font-bold flex items-center gap-1 text-clinical-normal">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Normal Platelet Count (240,000 / μL)
-                </span>
+            {diagList.length === 0 ? (
+              <div className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-clinical-secondary">
+                No diagnostic laboratory services ordered for this visit.
               </div>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">Dengue NS1 Antigen & Rapid Serology:</span>
-                <span className="font-bold text-clinical-normal">Non-Reactive (Negative)</span>
+            ) : (
+              <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/40 text-emerald-950 space-y-1.5">
+                {diagList.map((d: any) => (
+                  <div key={d.id} className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{d.testName}</span>
+                    <span className="font-bold flex items-center gap-1 text-clinical-normal">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {d.status} {d.resultValue ? `(${d.resultValue} ${d.unit || ''})` : ''}
+                    </span>
+                  </div>
+                ))}
               </div>
-            </div>
+            )}
           </div>
 
           {/* Prescribed Medications */}
           <div className="space-y-2 text-xs">
             <h4 className="font-bold uppercase tracking-wider text-clinical-secondary text-[11px] border-b border-slate-200 pb-1">
-              3. Pharmacy Dispensed Medications
+              3. Pharmacy & Medication Dispensing ({dischargeSummary?.pharmacyStatus || 'NOT_REQUIRED'})
             </h4>
-            <table className="w-full text-left border border-slate-200 rounded-lg overflow-hidden">
-              <thead className="bg-slate-100 text-[10px] text-clinical-secondary uppercase">
-                <tr>
-                  <th className="p-2">Medication</th>
-                  <th className="p-2">Dosage</th>
-                  <th className="p-2">Instructions</th>
-                  <th className="p-2 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[11px]">
-                <tr>
-                  <td className="p-2 font-bold text-clinical-navy">Tab. Paracetamol 650mg</td>
-                  <td className="p-2">1 Tablet TID</td>
-                  <td className="p-2">Take after meals for 3 days as needed</td>
-                  <td className="p-2 text-right text-clinical-normal font-semibold">Dispensed</td>
-                </tr>
-                <tr>
-                  <td className="p-2 font-bold text-clinical-navy">Cap. Vitamin C + Zinc</td>
-                  <td className="p-2">1 Capsule OD</td>
-                  <td className="p-2">Take once daily in the morning for 7 days</td>
-                  <td className="p-2 text-right text-clinical-normal font-semibold">Dispensed</td>
-                </tr>
-                <tr>
-                  <td className="p-2 font-bold text-clinical-navy">ORS Electrolyte Powder</td>
-                  <td className="p-2">2 Sachets</td>
-                  <td className="p-2">Dissolve 1 sachet in 1 liter clean drinking water</td>
-                  <td className="p-2 text-right text-clinical-normal font-semibold">Dispensed</td>
-                </tr>
-              </tbody>
-            </table>
+            {medList.length === 0 ? (
+              <div className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-clinical-secondary">
+                No pharmacy prescription required during this visit.
+              </div>
+            ) : (
+              <table className="w-full text-left border border-slate-200 rounded-lg overflow-hidden">
+                <thead className="bg-slate-100 text-[10px] text-clinical-secondary uppercase">
+                  <tr>
+                    <th className="p-2">Medication</th>
+                    <th className="p-2">Dosage / Freq</th>
+                    <th className="p-2">Instructions</th>
+                    <th className="p-2 text-right">Dispensed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-[11px]">
+                  {medList.map((m: any) => (
+                    <tr key={m.id}>
+                      <td className="p-2 font-bold text-clinical-navy">{m.medicationName}</td>
+                      <td className="p-2">{m.dosage} • {m.frequency} ({m.duration})</td>
+                      <td className="p-2">{m.instructions || 'Take as advised'}</td>
+                      <td className="p-2 text-right font-semibold text-clinical-normal">
+                        {m.dispensedQuantity}/{m.prescribedQuantity} ({m.status})
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
 
           {/* Discharge Instructions & Signature */}
-          <div className="pt-4 border-t border-slate-200 grid grid-cols-2 gap-6 text-xs">
+          <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
             <div className="space-y-1">
-              <span className="font-bold text-clinical-navy block">Patient Advice:</span>
-              <ul className="list-disc list-inside text-clinical-secondary space-y-0.5 text-[11px]">
-                <li>Maintain adequate oral hydration (minimum 2.5L fluids daily).</li>
-                <li>Rest for 48 hours; avoid strenuous exertion.</li>
-                <li>Report immediately to Emergency if fever exceeds 103°F or abdominal pain develops.</li>
-              </ul>
+              <span className="font-bold text-clinical-navy block">Doctor-Approved Final Instructions:</span>
+              <p className="text-clinical-secondary text-[11px] leading-relaxed">
+                {dischargeSummary?.finalInstructions || 'Follow the clinical directions provided by your attending physician.'}
+              </p>
+              {dischargeSummary?.followUpDate && (
+                <p className="text-[11px] font-semibold text-clinical-blue mt-1">
+                  Recommended Follow-Up: {dischargeSummary.followUpDate}
+                </p>
+              )}
             </div>
 
             <div className="text-right flex flex-col justify-end">
               <div className="border-b border-slate-400 w-48 ml-auto mb-1" />
-              <span className="font-bold text-clinical-navy block">{doctorName}</span>
-              <span className="text-[10px] text-clinical-secondary">Reg. No: MED-IN-49210 • FlowCare OPD</span>
+              <span className="font-bold text-clinical-navy block">{dischargeSummary?.dischargedBy || doctorName}</span>
+              <span className="text-[10px] text-clinical-secondary">Authorized Discharge Signatory • FlowCare OPD</span>
             </div>
           </div>
         </div>

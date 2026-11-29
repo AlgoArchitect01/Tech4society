@@ -3,7 +3,6 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { FlowCareLogo } from '../components/common/FlowCareLogo';
 import { ConnectionBanner } from '../components/common/ConnectionBanner';
 import { useAuth } from '../context/AuthContext';
-import { UserRole } from '../types';
 import { 
   LayoutDashboard, 
   UserPlus, 
@@ -27,7 +26,7 @@ import {
 } from 'lucide-react';
 
 export const StaffLayout: React.FC = () => {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout } = useAuth();
   const [currentTime, setCurrentTime] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();

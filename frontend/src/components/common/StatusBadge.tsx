@@ -79,9 +79,51 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
         };
       case 'CALLED':
         return {
-          bg: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+          bg: 'bg-blue-50 text-blue-800 border-blue-200',
           icon: <UserCheck className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />,
           defaultLabel: 'Called',
+        };
+      case 'IN_PROGRESS':
+      case 'IN_VERIFICATION':
+      case 'RESULTS_READY':
+        return {
+          bg: 'bg-blue-50 text-blue-800 border-blue-200',
+          icon: <Activity className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />,
+          defaultLabel: normStatus === 'RESULTS_READY' ? 'Results Ready' : normStatus === 'IN_VERIFICATION' ? 'Verifying' : 'In Progress',
+        };
+      case 'DISPENSED':
+      case 'AVAILABLE':
+      case 'REVIEWED':
+        return {
+          bg: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+          icon: <CheckCircle2 className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />,
+          defaultLabel: normStatus === 'DISPENSED' ? 'Dispensed' : normStatus === 'REVIEWED' ? 'Reviewed' : 'Available',
+        };
+      case 'PROCESSING':
+      case 'SAMPLE_COLLECTED':
+      case 'PARTIALLY_DISPENSED':
+      case 'ACKNOWLEDGED':
+      case 'DEFERRED':
+        return {
+          bg: 'bg-amber-50 text-amber-800 border-amber-200',
+          icon: <Clock className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />,
+          defaultLabel: normStatus.replace(/_/g, ' '),
+        };
+      case 'REVIEW_REQUIRED':
+      case 'EMERGENCY':
+      case 'UNAVAILABLE_PENDING_DOCTOR':
+        return {
+          bg: 'bg-red-50 text-red-800 border-red-200',
+          icon: <AlertTriangle className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />,
+          defaultLabel: normStatus.replace(/_/g, ' '),
+        };
+      case 'NOT_REQUIRED':
+      case 'SKIPPED':
+      case 'UNAVAILABLE':
+        return {
+          bg: 'bg-slate-100 text-slate-600 border-slate-300',
+          icon: <HelpCircle className={size === 'sm' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />,
+          defaultLabel: normStatus.replace(/_/g, ' '),
         };
       default:
         return {

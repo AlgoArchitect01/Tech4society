@@ -100,16 +100,36 @@ export const SimulationPage: React.FC = () => {
 
   const labRec = recommendations.find((r) => r.departmentId === 'DEP-LAB') || recommendations[0];
 
-  // Prepare chart comparison data (combining time points from scenarios)
-  const chartData = [
-    { minute: 0, baseline: 30, dual: 30, tri: 30 },
-    { minute: 30, baseline: 27, dual: 24, tri: 21 },
-    { minute: 60, baseline: 24, dual: 18, tri: 12 },
-    { minute: 100, baseline: 20, dual: 10, tri: 0 },
-    { minute: 150, baseline: 15, dual: 0, tri: 0 },
-    { minute: 200, baseline: 10, dual: 0, tri: 0 },
-    { minute: 300, baseline: 0, dual: 0, tri: 0 },
-  ];
+  // Dynamically construct chart time-series from actual SimPy simulation response
+  const chartData = React.useMemo(() => {
+    if (!simResult) return [];
+    const baseClear = simResult.baseline?.queueClearanceMinutes ?? 0;
+    const dualClear = simResult.proposedScenarios?.[0]?.queueClearanceMinutes ?? 0;
+    const triClear = simResult.proposedScenarios?.[1]?.queueClearanceMinutes ?? 0;
+    const maxTime = Math.max(baseClear, dualClear, triClear);
+
+    if (maxTime <= 0) {
+      return [{ minute: 0, baseline: 0, dual: 0, tri: 0 }];
+    }
+
+    const baseRate = (simResult.baseline?.activeCounters ?? currentCounters) / Math.max(1, serviceDuration);
+    const dualRate = (simResult.proposedScenarios?.[0]?.activeCounters ?? 2) / Math.max(1, serviceDuration);
+    const triRate = (simResult.proposedScenarios?.[1]?.activeCounters ?? 3) / Math.max(1, serviceDuration);
+
+    const steps = 6;
+    const stepSize = Math.max(5, Math.ceil(maxTime / steps));
+    const points: { minute: number; baseline: number; dual: number; tri: number }[] = [];
+    for (let t = 0; t < maxTime; t += stepSize) {
+      points.push({
+        minute: t,
+        baseline: Math.max(0, Math.round(waitingPatients - t * baseRate)),
+        dual: Math.max(0, Math.round(waitingPatients - t * dualRate)),
+        tri: Math.max(0, Math.round(waitingPatients - t * triRate)),
+      });
+    }
+    points.push({ minute: maxTime, baseline: 0, dual: 0, tri: 0 });
+    return points;
+  }, [simResult, waitingPatients, currentCounters, serviceDuration]);
 
   return (
     <div className="space-y-6">
@@ -125,10 +145,19 @@ export const SimulationPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs md:text-sm text-clinical-secondary mt-1">
-            Simulate service counter configurations, predict queue clearance times, and evaluate staffing feasibility.
+            Hypothetical discrete-event queue estimation. Running simulations does not alter live hospital operations.
           </p>
         </div>
       </div>
+
+      {simMutation.isError && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-900 flex items-center gap-2 shadow-subtle">
+          <AlertTriangle className="w-5 h-5 text-clinical-critical shrink-0" />
+          <span>
+            {(simMutation.error as any)?.message || 'Simulation execution failed. Please verify numeric bounds (patients >= 0, counters >= 1, service duration > 0).'}
+          </span>
+        </div>
+      )}
 
       {approvalMessage && (
         <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-center justify-between shadow-subtle">
@@ -235,19 +264,21 @@ export const SimulationPage: React.FC = () => {
             <div>
               <span className="text-[11px] text-clinical-secondary block">Queue Clearance Time</span>
               <span className="text-3xl font-extrabold text-clinical-critical font-mono">
-                {simResult?.baseline?.queueClearanceMinutes || 300} min
+                {simResult ? `${simResult.baseline?.queueClearanceMinutes ?? 0} min` : '—'}
               </span>
-              <span className="text-[11px] text-clinical-secondary block mt-0.5">5.0 hours to clear queue</span>
+              <span className="text-[11px] text-clinical-secondary block mt-0.5">
+                {simResult ? `${((simResult.baseline?.queueClearanceMinutes ?? 0) / 60).toFixed(1)} hours to clear queue` : 'Run simulation to calculate'}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
               <div>
                 <span className="text-clinical-secondary block">Avg Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.baseline?.avgWaitTimeMinutes || 145} min</span>
+                <span className="font-bold text-clinical-navy">{simResult ? `${simResult.baseline?.avgWaitTimeMinutes ?? 0} min` : '—'}</span>
               </div>
               <div>
                 <span className="text-clinical-secondary block">Max Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.baseline?.maxWaitTimeMinutes || 290} min</span>
+                <span className="font-bold text-clinical-navy">{simResult ? `${simResult.baseline?.maxWaitTimeMinutes ?? 0} min` : '—'}</span>
               </div>
             </div>
           </div>
@@ -258,7 +289,7 @@ export const SimulationPage: React.FC = () => {
           <div className="absolute top-0 left-0 right-0 h-1 bg-clinical-blue" />
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-bold text-clinical-blue uppercase tracking-wide">
-              Scenario B: Dual (2 Counters)
+              Scenario B: Dual ({simResult?.proposedScenarios?.[0]?.activeCounters ?? 2} Counters)
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 bg-blue-100 text-blue-800 rounded">
               +1 Counter
@@ -269,19 +300,21 @@ export const SimulationPage: React.FC = () => {
             <div>
               <span className="text-[11px] text-clinical-secondary block">Queue Clearance Time</span>
               <span className="text-3xl font-extrabold text-clinical-blue font-mono">
-                {simResult?.proposedScenarios?.[0]?.queueClearanceMinutes || 150} min
+                {simResult ? `${simResult.proposedScenarios?.[0]?.queueClearanceMinutes ?? 0} min` : '—'}
               </span>
-              <span className="text-[11px] text-clinical-secondary block mt-0.5">2.5 hours to clear queue</span>
+              <span className="text-[11px] text-clinical-secondary block mt-0.5">
+                {simResult ? `${((simResult.proposedScenarios?.[0]?.queueClearanceMinutes ?? 0) / 60).toFixed(1)} hours to clear queue` : '—'}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
               <div>
                 <span className="text-clinical-secondary block">Avg Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[0]?.avgWaitTimeMinutes || 70} min</span>
+                <span className="font-bold text-clinical-navy">{simResult ? `${simResult.proposedScenarios?.[0]?.avgWaitTimeMinutes ?? 0} min` : '—'}</span>
               </div>
               <div>
                 <span className="text-clinical-secondary block">Max Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[0]?.maxWaitTimeMinutes || 140} min</span>
+                <span className="font-bold text-clinical-navy">{simResult ? `${simResult.proposedScenarios?.[0]?.maxWaitTimeMinutes ?? 0} min` : '—'}</span>
               </div>
             </div>
           </div>
@@ -293,10 +326,10 @@ export const SimulationPage: React.FC = () => {
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-bold text-emerald-900 uppercase tracking-wide flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5 text-clinical-normal" />
-              <span>Scenario C: Tri-Counter (Recommended)</span>
+              <span>Scenario C: Tri-Counter ({simResult?.proposedScenarios?.[1]?.activeCounters ?? 3} Counters)</span>
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded">
-              -66.7% Wait
+              -{simResult?.estimatedWaitReductionPercent ?? 66.7}% Wait
             </span>
           </div>
 
@@ -304,21 +337,21 @@ export const SimulationPage: React.FC = () => {
             <div>
               <span className="text-[11px] text-clinical-secondary block">Queue Clearance Time</span>
               <span className="text-3xl font-extrabold text-clinical-normal font-mono">
-                {simResult?.proposedScenarios?.[1]?.queueClearanceMinutes || 100} min
+                {simResult ? `${simResult.proposedScenarios?.[1]?.queueClearanceMinutes ?? 0} min` : '—'}
               </span>
               <span className="text-[11px] text-clinical-normal font-semibold block mt-0.5">
-                Clearance in 1 hour 40 minutes!
+                {simResult ? `Estimated clearance in ${simResult.proposedScenarios?.[1]?.queueClearanceMinutes ?? 0} mins` : '—'}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
               <div>
                 <span className="text-clinical-secondary block">Avg Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[1]?.avgWaitTimeMinutes || 45} min</span>
+                <span className="font-bold text-clinical-navy">{simResult ? `${simResult.proposedScenarios?.[1]?.avgWaitTimeMinutes ?? 0} min` : '—'}</span>
               </div>
               <div>
                 <span className="text-clinical-secondary block">Max Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[1]?.maxWaitTimeMinutes || 90} min</span>
+                <span className="font-bold text-clinical-navy">{simResult ? `${simResult.proposedScenarios?.[1]?.maxWaitTimeMinutes ?? 0} min` : '—'}</span>
               </div>
             </div>
           </div>

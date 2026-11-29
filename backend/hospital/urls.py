@@ -5,6 +5,7 @@ from . import openapi
 urlpatterns = [
     # Auth
     path('auth/login/', views.auth_login),
+    path('auth/logout/', views.auth_logout),
     path('auth/me/', views.auth_me),
 
     # Visits & Patient Portal
@@ -32,11 +33,16 @@ urlpatterns = [
 
     # Doctor Workflow
     path('doctor/consultations/<str:visit_id>/complete/', views.complete_consultation),
+    path('doctor/visits/<str:visit_id>/discharge/', views.doctor_discharge_visit),
 
     # Laboratory & Diagnostics
     path('laboratory/workstation/', views.laboratory_workstation_data),
     path('laboratory/referrals/<str:referral_id>/acknowledge/', views.laboratory_acknowledge_referral),
     path('laboratory/referrals/<str:referral_id>/start-service/', views.laboratory_start_procedure),
+    path('laboratory/referrals/<str:referral_id>/finalize/', views.laboratory_finalize_and_notify),
+    path('laboratory/orders/<str:order_id>/transition/', views.laboratory_order_transition),
+    path('laboratory/orders/<str:order_id>/upload-report/', views.laboratory_upload_report),
+    path('diagnostics/reports/<str:order_id>/download/', views.download_diagnostic_report),
     path('doctor/referrals/<str:referral_id>/review/', views.doctor_review_diagnostic_results),
     path('laboratory/check-in/', views.laboratory_check_in),
     path('diagnostics/<str:visit_id>/sample-collected/', views.sample_collected),
@@ -47,13 +53,21 @@ urlpatterns = [
     path('emergency/transfers/<str:transfer_id>/acknowledge/', views.emergency_transfer_acknowledge),
 
     # Pharmacy
+    path('pharmacy/workstation/', views.pharmacy_workstation_data),
+    path('pharmacy/prescriptions/<str:rx_id>/acknowledge/', views.pharmacy_acknowledge),
+    path('pharmacy/prescriptions/<str:rx_id>/start-verification/', views.pharmacy_start_verification),
+    path('pharmacy/prescriptions/<str:rx_id>/items/<str:item_id>/dispense/', views.pharmacy_dispense_item),
+    path('pharmacy/prescriptions/<str:rx_id>/complete/', views.pharmacy_complete_prescription),
+    path('pharmacy/prescriptions/<str:rx_id>/send-final-review/', views.pharmacy_send_final_review),
     path('pharmacy/dispense/<str:visit_id>/', views.pharmacy_dispense),
 
     # Administration, Digital Twin & Simulation
     path('admin/dashboard/', views.admin_dashboard),
+    path('admin/department-metrics/', views.admin_department_metrics),
     path('admin/alerts/', views.admin_alerts),
     path('admin/counters/', views.admin_counters),
     path('admin/staff/', views.admin_staff),
+    path('admin/staff-accounts/', views.admin_staff_accounts),
     path('admin/doctors/', views.admin_doctors),
     path('simulations/run/', views.run_simulation_api),
     path('admin/recommendations/', views.list_recommendations),

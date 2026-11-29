@@ -1,60 +1,104 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, UserRole } from '../types';
+import { User } from '../types';
 import { api } from '../api';
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
   isAuthenticated: boolean;
+  isLoadingSession: boolean;
   login: (credentials: { username: string; password: string }) => Promise<User>;
-  logout: () => void;
-  switchRole: (role: UserRole) => void;
+  logout: () => Promise<void>;
 }
-
-const defaultUser: User = {
-  id: 'USR-005',
-  name: 'Dr. Vikram Anand',
-  email: 'admin@flowcare.hospital',
-  role: 'ADMINISTRATOR',
-};
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [token, setToken] = useState<string | null>(() => {
     try {
-      return localStorage.getItem('flowcare_auth_token') || 'demo-auth-token';
+      const saved = localStorage.getItem('flowcare_auth_token');
+      if (!saved || saved === 'undefined' || saved === 'null' || saved === 'demo-auth-token') {
+        return null;
+      }
+      return saved;
     } catch {
-      return 'demo-auth-token';
+      return null;
     }
   });
 
   const [user, setUser] = useState<User | null>(() => {
     try {
-      const saved = localStorage.getItem('flowcare_auth_user');
-      if (!saved || saved === 'undefined' || saved === 'null') {
-        return defaultUser;
+      const savedToken = localStorage.getItem('flowcare_auth_token');
+      const savedUser = localStorage.getItem('flowcare_auth_user');
+      if (!savedToken || savedToken === 'demo-auth-token' || !savedUser || savedUser === 'undefined' || savedUser === 'null') {
+        return null;
       }
-      return JSON.parse(saved);
+      return JSON.parse(savedUser);
     } catch (e) {
       console.warn('Recovered from corrupted auth state in localStorage:', e);
-      return defaultUser;
+      return null;
     }
   });
 
+  const [isLoadingSession, setIsLoadingSession] = useState<boolean>(Boolean(token));
+
+  // Verify stored token against Django backend on mount so expired/revoked sessions are invalidated
   useEffect(() => {
-    if (token) {
-      localStorage.setItem('flowcare_auth_token', token);
-    } else {
-      localStorage.removeItem('flowcare_auth_token');
+    let cancelled = false;
+    const validateSession = async () => {
+      if (!token) {
+        setIsLoadingSession(false);
+        return;
+      }
+      try {
+        const verifiedUser = await api.getCurrentUser();
+        if (!cancelled) {
+          setUser(verifiedUser);
+        }
+      } catch (err: any) {
+        if (!cancelled && (err?.status === 401 || err?.status === 403)) {
+          setToken(null);
+          setUser(null);
+          try {
+            localStorage.removeItem('flowcare_auth_token');
+            localStorage.removeItem('flowcare_auth_user');
+          } catch {
+            // ignore
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingSession(false);
+        }
+      }
+    };
+    validateSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (token) {
+        localStorage.setItem('flowcare_auth_token', token);
+      } else {
+        localStorage.removeItem('flowcare_auth_token');
+      }
+    } catch {
+      // ignore storage errors
     }
   }, [token]);
 
   useEffect(() => {
-    if (user) {
-      localStorage.setItem('flowcare_auth_user', JSON.stringify(user));
-    } else {
-      localStorage.removeItem('flowcare_auth_user');
+    try {
+      if (user) {
+        localStorage.setItem('flowcare_auth_user', JSON.stringify(user));
+      } else {
+        localStorage.removeItem('flowcare_auth_user');
+      }
+    } catch {
+      // ignore storage errors
     }
   }, [user]);
 
@@ -65,67 +109,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res.user;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    await api.logout();
     setToken(null);
     setUser(null);
-    localStorage.removeItem('flowcare_auth_token');
-    localStorage.removeItem('flowcare_auth_user');
-  };
-
-  const switchRole = (role: UserRole) => {
-    let newUser: User;
-    switch (role) {
-      case 'RECEPTIONIST':
-        newUser = {
-          id: 'USR-001',
-          name: 'Priya Verma',
-          email: 'priya.reception@flowcare.hospital',
-          role: 'RECEPTIONIST',
-          departmentId: 'DEP-REG',
-          departmentName: 'Reception & Triage',
-        };
-        break;
-      case 'DOCTOR':
-        newUser = {
-          id: 'USR-002',
-          name: 'Dr. Ramesh Mehta',
-          email: 'dr.mehta@flowcare.hospital',
-          role: 'DOCTOR',
-          departmentId: 'DEP-GM',
-          departmentName: 'General Medicine',
-        };
-        break;
-      case 'LAB_STAFF':
-        newUser = {
-          id: 'USR-003',
-          name: 'Arun Nair',
-          email: 'arun.lab@flowcare.hospital',
-          role: 'LAB_STAFF',
-          departmentId: 'DEP-LAB',
-          departmentName: 'Diagnostic Laboratory',
-        };
-        break;
-      case 'PHARMACY_STAFF':
-        newUser = {
-          id: 'USR-004',
-          name: 'Sunita Rao',
-          email: 'sunita.pharmacy@flowcare.hospital',
-          role: 'PHARMACY_STAFF',
-          departmentId: 'DEP-PHARM',
-          departmentName: 'Central Pharmacy',
-        };
-        break;
-      case 'ADMINISTRATOR':
-      default:
-        newUser = defaultUser;
-        break;
+    try {
+      localStorage.removeItem('flowcare_auth_token');
+      localStorage.removeItem('flowcare_auth_user');
+    } catch {
+      // ignore
     }
-    setUser(newUser);
-    setToken('flowcare-token-' + role.toLowerCase());
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, isAuthenticated: !!user, login, logout, switchRole }}>
+    <AuthContext.Provider value={{ user, token, isAuthenticated: Boolean(user && token), isLoadingSession, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

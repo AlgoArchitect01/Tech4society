@@ -71,6 +71,14 @@ export interface PatientPortalData {
   patientName: string;
   patientAge?: number;
   patientGender?: string;
+  visitStatus?: string;
+  currentStage?: string;
+  confirmedNextAction?: string;
+  requiresFinalReview?: boolean;
+  finalReviewStatus?: string;
+  dischargeStatus?: string;
+  dischargedBy?: string;
+  lastUpdatedAt?: string;
   preferredLanguage?: string;
   navigationAssistanceRequested?: boolean;
   assistancePreference?: string;
@@ -78,6 +86,7 @@ export interface PatientPortalData {
   assistanceStatus?: string;
   token: string;
   assignedDoctor?: string;
+  assignedDoctorRoom?: string;
   currentDepartment: string;
   currentDepartmentCode?: string;
   departmentLocation: string;
@@ -94,10 +103,45 @@ export interface PatientPortalData {
     instructions: string;
     estimatedWaitMinutes?: number;
   };
+  pendingServices?: any[];
+  diagnosticSummary?: {
+    hasDiagnostics: boolean;
+    referralsCount: number;
+    resultsReadyCount: number;
+    pendingCount: number;
+    allReportsReady: boolean;
+    referrals: any[];
+  };
+  pharmacySummary?: {
+    hasPrescription: boolean;
+    status?: string;
+    requiresFinalReview?: boolean;
+    finalReviewRequested?: boolean;
+    prescriptions: any[];
+  };
+  dischargeSummary?: {
+    visitId: string;
+    visitStatus: string;
+    dischargeStatus: string;
+    dischargedBy?: string;
+    registrationDateTime?: string;
+    completedAt?: string;
+    visitReason?: string;
+    clinicalNotes?: string;
+    consultedDoctors: string[];
+    diagnosticServices: any[];
+    medications: any[];
+    pharmacyStatus: string;
+    finalInstructions?: string;
+    followUpDate?: string;
+  };
   journeyTimeline: {
     id: string;
     stageName: string;
-    status: 'COMPLETED' | 'IN_PROGRESS' | 'WAITING' | 'PENDING' | 'SKIPPED';
+    stageType?: string;
+    departmentName?: string;
+    status: string;
+    token?: string;
     roomOrCounter?: string;
     completedAt?: string;
     estimatedWaitMinutes?: number;
@@ -148,6 +192,20 @@ export interface DiagnosticReferralItem {
   reviewedAt?: string;
   reviewedBy?: string;
   resultsSummary?: string;
+  queueEntryId?: string;
+  queueStatus?: string;
+  waitingDurationMinutes?: number;
+  referringDepartmentName?: string;
+  testOrders?: any[];
+}
+
+export interface PrescriptionLineInput {
+  medicationName: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  instructions?: string;
+  prescribedQuantity: number;
 }
 
 export interface CompleteConsultationPayload {
@@ -157,6 +215,7 @@ export interface CompleteConsultationPayload {
   diagnosticPriority?: DiagnosticPriority;
   referralDepartmentId?: string;
   requestedService?: string;
+  tests?: string[];
   clinicalReason?: string;
   clinicalInstructions?: string;
   assistanceRequired?: 'NONE' | 'WHEELCHAIR' | 'STRETCHER' | 'STAFF_ESCORT';
@@ -168,6 +227,12 @@ export interface CompleteConsultationPayload {
   targetDoctorId?: string;
   referralNotes?: string;
   prescription?: string;
+  prescriptionItems?: PrescriptionLineInput[];
+  requiresFinalReview?: boolean;
+  allergyNotes?: string;
+  finalInstructions?: string;
+  followUpDate?: string;
+  clinicalOverrideReason?: string;
   priority?: string;
   doctorConfirmation?: boolean;
 }
@@ -175,6 +240,7 @@ export interface CompleteConsultationPayload {
 export interface FlowCareApiService {
   // Auth
   login(credentials: { username: string; password: string }): Promise<{ token: string; user: User }>;
+  logout(): Promise<void>;
   getCurrentUser(): Promise<User>;
 
   // Patient & Registration
@@ -190,9 +256,11 @@ export interface FlowCareApiService {
   
   // Doctor Workflow
   completeConsultation(payload: CompleteConsultationPayload): Promise<{ success: boolean; nextToken?: string }>;
+  doctorDischargeVisit(visitId: string, payload: { finalNotes?: string; finalInstructions?: string; followUpDate?: string; clinicalOverrideReason?: string }): Promise<any>;
 
   // Laboratory & Priority Diagnostic Workflow
   getLaboratoryWorkstation(): Promise<{
+    myEmployee?: any;
     referrals: DiagnosticReferralItem[];
     statRequests: DiagnosticReferralItem[];
     urgentRequests: DiagnosticReferralItem[];
@@ -201,19 +269,29 @@ export interface FlowCareApiService {
     inService: DiagnosticReferralItem[];
     resultsPending: DiagnosticReferralItem[];
     resultsReady: DiagnosticReferralItem[];
+    completedRequests?: DiagnosticReferralItem[];
     counters: ServiceCounter[];
     metrics: {
       totalStatCount: number;
       unacknowledgedStatCount: number;
       urgentCount: number;
       routineCount: number;
+      waitingCount?: number;
+      calledCount?: number;
       activeProceduresCount: number;
+      samplesCollectedCount?: number;
+      reportsPendingCount?: number;
       resultsReadyCount: number;
+      completedCount?: number;
+      unacknowledgedTotalCount?: number;
       avgAcknowledgementSeconds: number;
     };
   }>;
   acknowledgeLaboratoryReferral(referralId: string, staffName?: string): Promise<{ success: boolean; status: string; acknowledgedAt: string }>;
   startLaboratoryProcedure(referralId: string, staffName?: string): Promise<{ success: boolean; status: string }>;
+  finalizeLaboratoryReferral(referralId: string): Promise<any>;
+  transitionDiagnosticOrder(orderId: string, payload: { action: string; resultValue?: string; unit?: string; referenceRange?: string; findingsNotes?: string; amendmentReason?: string; reason?: string }): Promise<any>;
+  uploadDiagnosticReport(orderId: string, file: File): Promise<any>;
   reviewDiagnosticResults(referralId: string, doctorName?: string): Promise<{ success: boolean; status: string; reviewedAt: string }>;
   laboratoryCheckIn(visitId: string): Promise<QueueEntry>;
   markSampleCollected(visitId: string): Promise<{ success: boolean; status: string }>;
@@ -224,6 +302,12 @@ export interface FlowCareApiService {
   acknowledgeEmergencyTransfer(transferId: string, staffName?: string): Promise<{ success: boolean; status: string }>;
 
   // Pharmacy Workflow
+  getPharmacyWorkstation(): Promise<any>;
+  acknowledgePrescription(rxId: string): Promise<any>;
+  startPrescriptionVerification(rxId: string): Promise<any>;
+  dispensePrescriptionItem(rxId: string, itemId: string, payload: { action: 'DISPENSE' | 'PARTIAL' | 'UNAVAILABLE'; dispensedQuantity?: number; notes?: string }): Promise<any>;
+  completePrescription(rxId: string): Promise<any>;
+  sendPrescriptionForFinalReview(rxId: string, reassignedDoctorId?: string): Promise<any>;
   pharmacyDispense(visitId: string, completeVisit?: boolean): Promise<{ success: boolean; visitCompleted: boolean }>;
 
   // Administration, Digital Twin & Simulations
@@ -236,6 +320,8 @@ export interface FlowCareApiService {
   getStaffResources(departmentId?: string): Promise<Staff[]>;
   getAdminDoctors(): Promise<any[]>;
   updateAdminDoctor(payload: any): Promise<any>;
+  getAdminStaffAccounts(): Promise<{ totalEmployees: number; accounts: any[] }>;
+  updateAdminStaffAccount(payload: { username: string; isActive?: boolean; resetPassword?: boolean; password?: string }): Promise<any>;
   runSimulation(input: SimulationInput): Promise<SimulationResult>;
   getRecommendations(): Promise<Recommendation[]>;
   approveRecommendation(recommendationId: string): Promise<{ success: boolean; message: string; updatedWaitMinutes: number }>;

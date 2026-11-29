@@ -1,67 +1,173 @@
-from django.test import TestCase
+import random
+import secrets
+import threading
+from django.test import TestCase, TransactionTestCase
+from django.contrib.auth.models import User
 from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework import status
 from django.conf import settings
-import random
+from django.db import connections
 
 from hospital.models import (
     Department, Doctor, ServiceCounter, Staff,
     Patient, Visit, JourneyStage, QueueEntry,
     Recommendation, Notification, PublicCallAnnouncement,
-    Appointment, AuditLog, PatientFeedback, CaregiverAccess
+    Appointment, AuditLog, PatientFeedback, CaregiverAccess,
+    StaffSession, DiagnosticReferral, DiagnosticTestOrder,
+    Prescription, PrescriptionItem, DispensingRecord
 )
 from hospital.simulation import run_discrete_event_simulation, evaluate_capacity_scenarios
 
 
+def _provision_test_accounts(test_case):
+    """Create individual authenticated Django accounts & StaffSession Bearer headers for every role."""
+    pw = {
+        'rec': f'Rec-{secrets.token_urlsafe(10)}',
+        'doc_gm': f'Doc1-{secrets.token_urlsafe(10)}',
+        'doc_card': f'Doc2-{secrets.token_urlsafe(10)}',
+        'doc_emerg': f'Doc3-{secrets.token_urlsafe(10)}',
+        'lab': f'Lab-{secrets.token_urlsafe(10)}',
+        'pharm': f'Pharm-{secrets.token_urlsafe(10)}',
+        'admin': f'Adm-{secrets.token_urlsafe(10)}',
+    }
+    test_case.test_passwords = pw
+
+    u_rec = User.objects.create_user(username='test.rec.priya', password=pw['rec'], email='rec@flowcare.test')
+    Staff.objects.create(
+        id='STF-REC-TEST', user=u_rec, name='Priya Verma', role='RECEPTIONIST',
+        department=test_case.dept_reg, is_available=True
+    )
+
+    u_lab = User.objects.create_user(username='test.lab.arun', password=pw['lab'], email='lab@flowcare.test')
+    Staff.objects.create(
+        id='STF-LAB-TEST', user=u_lab, name='Arun Nair', role='LAB_STAFF',
+        department=test_case.dept_lab, is_available=True
+    )
+    Staff.objects.create(
+        id='STF-LAB-SPARE1', name='Meera Joshi', role='LAB_STAFF',
+        department=test_case.dept_lab, is_available=True
+    )
+    Staff.objects.create(
+        id='STF-LAB-SPARE2', name='Karthik Rao', role='LAB_STAFF',
+        department=test_case.dept_lab, is_available=True
+    )
+
+    u_pharm = User.objects.create_user(username='test.pharm.kavita', password=pw['pharm'], email='pharm@flowcare.test')
+    Staff.objects.create(
+        id='STF-PHARM-TEST', user=u_pharm, name='Kavita Nair', role='PHARMACY_STAFF',
+        is_available=True
+    )
+
+    u_adm = User.objects.create_user(username='test.admin.meera', password=pw['admin'], email='admin@flowcare.test', is_staff=True)
+    Staff.objects.create(
+        id='STF-ADM-TEST', user=u_adm, name='Dr. Meera Krishnan (Ops Admin)', role='ADMINISTRATOR',
+        is_available=True
+    )
+
+    u_doc_gm = User.objects.create_user(username='test.doc.mehta', password=pw['doc_gm'], email='mehta@flowcare.test')
+    test_case.doc_gm.user = u_doc_gm
+    test_case.doc_gm.save()
+
+    u_doc_card = User.objects.create_user(username='test.doc.iyer', password=pw['doc_card'], email='iyer@flowcare.test')
+    test_case.doc_card.user = u_doc_card
+    test_case.doc_card.save()
+
+    u_doc_emerg = User.objects.create_user(username='test.doc.verma', password=pw['doc_emerg'], email='verma@flowcare.test')
+    test_case.doc_emerg.user = u_doc_emerg
+    test_case.doc_emerg.save()
+
+    test_case.rec_headers = test_case._login_headers('test.rec.priya', pw['rec'])
+    test_case.doc_gm_headers = test_case._login_headers('test.doc.mehta', pw['doc_gm'])
+    test_case.doc_card_headers = test_case._login_headers('test.doc.iyer', pw['doc_card'])
+    test_case.doc_emerg_headers = test_case._login_headers('test.doc.verma', pw['doc_emerg'])
+    test_case.lab_headers = test_case._login_headers('test.lab.arun', pw['lab'])
+    test_case.pharm_headers = test_case._login_headers('test.pharm.kavita', pw['pharm'])
+    test_case.admin_headers = test_case._login_headers('test.admin.meera', pw['admin'])
+
+
 class FlowCareCorePlatformTests(TestCase):
-    def setUp(self):
-        self.client = APIClient()
-        
+    @classmethod
+    def _login_headers(cls, username, password):
+        client = APIClient()
+        res = client.post('/api/v1/auth/login/', {'username': username, 'password': password}, format='json')
+        assert res.status_code == status.HTTP_200_OK, f"Login failed for {username}: {res.content}"
+        return {'HTTP_AUTHORIZATION': f"Bearer {res.json()['token']}"}
+
+    @classmethod
+    def setUpTestData(cls):
         # Setup base departments
-        self.dept_reg = Department.objects.create(
+        cls.dept_reg = Department.objects.create(
             id='DEP-REG', name='Reception & Triage', code='REG',
             floor='Ground Floor', location='Building A Main Entrance',
             total_counters=4, active_counters=2, estimated_wait_minutes=5
         )
-        self.dept_gm = Department.objects.create(
+        cls.dept_gm = Department.objects.create(
             id='DEP-GM', name='General Medicine', code='GM',
             floor='Ground Floor', location='Wing A Rooms 101-105',
             total_counters=5, active_counters=2, estimated_wait_minutes=15
         )
-        self.dept_card = Department.objects.create(
+        cls.dept_card = Department.objects.create(
             id='DEP-CARD', name='Cardiology OPD', code='CARD',
             floor='1st Floor', location='Wing B Rooms 201-205',
             total_counters=4, active_counters=1, estimated_wait_minutes=25
         )
-        self.dept_lab = Department.objects.create(
+        cls.dept_lab = Department.objects.create(
             id='DEP-LAB', name='Diagnostic Laboratory', code='LAB',
             floor='1st Floor', location='Wing C Counters C01-C03',
             total_counters=3, active_counters=1, estimated_wait_minutes=150,
             congestion_level='CRITICAL'
         )
-        self.dept_emerg = Department.objects.create(
+        cls.dept_emerg = Department.objects.create(
             id='DEP-EMERG', name='Emergency & Trauma Bay', code='EMERG',
             floor='Ground Floor, Red Wing', location='Building A Ground Floor Emergency Wing',
             total_counters=4, active_counters=2, estimated_wait_minutes=0
         )
-        
+        cls.dept_pharm = Department.objects.create(
+            id='DEP-PHARM', name='Central Pharmacy', code='PHARM',
+            floor='Ground Floor', location='West Exit Lobby',
+            total_counters=2, active_counters=2, estimated_wait_minutes=5
+        )
+
+        # Physical counters for Lab so counter-activation recommendations verify real resources
+        ServiceCounter.objects.create(
+            id='LAB-C01', department=cls.dept_lab, counter_name='Counter C01',
+            is_active=True, has_equipment=True, assigned_staff_name='Arun Nair'
+        )
+        ServiceCounter.objects.create(
+            id='LAB-C02', department=cls.dept_lab, counter_name='Counter C02',
+            is_active=False, has_equipment=True
+        )
+        ServiceCounter.objects.create(
+            id='LAB-C03', department=cls.dept_lab, counter_name='Counter C03',
+            is_active=False, has_equipment=True
+        )
+
         # Setup doctors
-        self.doc_gm = Doctor.objects.create(
-            id='DOC-001', name='Dr. Ramesh Mehta', department=self.dept_gm,
+        cls.doc_gm = Doctor.objects.create(
+            id='DOC-001', name='Dr. Ramesh Mehta', department=cls.dept_gm,
             room_number='Room 103', specialization='Internal Medicine',
             is_available=True, duty_status='AVAILABLE'
         )
-        self.doc_card = Doctor.objects.create(
-            id='DOC-002', name='Dr. Ananya Iyer', department=self.dept_card,
+        cls.doc_card = Doctor.objects.create(
+            id='DOC-002', name='Dr. Ananya Iyer', department=cls.dept_card,
             room_number='Room 201', specialization='Cardiology',
             is_available=True, duty_status='AVAILABLE'
         )
-        self.doc_emerg = Doctor.objects.create(
-            id='DOC-EMERG-01', name='Dr. Alok Verma (Trauma Lead)', department=self.dept_emerg,
+        cls.doc_emerg = Doctor.objects.create(
+            id='DOC-EMERG-01', name='Dr. Alok Verma (Trauma Lead)', department=cls.dept_emerg,
             room_number='Trauma Bay 1', specialization='Emergency Medicine',
             is_available=True, duty_status='AVAILABLE'
         )
+
+        _provision_test_accounts(cls)
+
+    def setUp(self):
+        self.client = APIClient()
+        self.doc_gm.refresh_from_db()
+        self.doc_card.refresh_from_db()
+        self.doc_emerg.refresh_from_db()
+        self.dept_lab.refresh_from_db()
 
     def test_security_settings_configuration(self):
         """Verify environment-aware security settings."""
@@ -110,17 +216,17 @@ class FlowCareCorePlatformTests(TestCase):
             'priority': 'NORMAL',
             'preferredLanguage': 'hi'
         }
-        response = self.client.post('/api/v1/visits/register/', payload, format='json')
+        response = self.client.post('/api/v1/visits/register/', payload, format='json', **self.rec_headers)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         data = response.json()
         self.assertTrue(data['token'].startswith('GM-'))
         self.assertEqual(data['departmentName'], 'General Medicine')
         self.assertEqual(data['preferredLanguage'], 'hi')
         
-        # Verify visit and journey stages in DB
+        # Verify visit and journey stages in DB (no stale PENDING lab placeholder on OPD registration)
         visit = Visit.objects.get(id=data['visitId'])
         self.assertEqual(visit.patient.full_name, 'Suresh Kumar')
-        self.assertEqual(visit.journey_stages.count(), 3)
+        self.assertEqual(visit.journey_stages.count(), 2)
         self.assertEqual(visit.priority, 'NORMAL')
         self.assertFalse(visit.is_emergency)
         
@@ -141,7 +247,7 @@ class FlowCareCorePlatformTests(TestCase):
             'isEmergency': True,       # Triage identified emergency
             'priority': 'EMERGENCY'
         }
-        response = self.client.post('/api/v1/visits/register/', payload, format='json')
+        response = self.client.post('/api/v1/visits/register/', payload, format='json', **self.rec_headers)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         data = response.json()
         
@@ -169,7 +275,7 @@ class FlowCareCorePlatformTests(TestCase):
             'assignedDoctorId': 'DOC-001',
             'priority': 'ELDERLY'
         }
-        response = self.client.post('/api/v1/visits/register/', payload, format='json')
+        response = self.client.post('/api/v1/visits/register/', payload, format='json', **self.rec_headers)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         data = response.json()
         
@@ -208,14 +314,14 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertIn('already reserved', res2.json()['error']['message'])
         
         # Check-in appointment 1 at reception
-        checkin_res = self.client.post(f'/api/v1/appointments/check-in/{ref1}/')
+        checkin_res = self.client.post(f'/api/v1/appointments/check-in/{ref1}/', **self.rec_headers)
         self.assertEqual(checkin_res.status_code, status.HTTP_200_OK)
         checkin_data = checkin_res.json()
         self.assertTrue(checkin_data['success'])
         self.assertIn('token', checkin_data)
-        
+
         # Ensure checked-in appointment cannot be checked in twice
-        checkin_repeat = self.client.post(f'/api/v1/appointments/check-in/{ref1}/')
+        checkin_repeat = self.client.post(f'/api/v1/appointments/check-in/{ref1}/', **self.rec_headers)
         self.assertEqual(checkin_repeat.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_public_queue_display_privacy(self):
@@ -247,17 +353,22 @@ class FlowCareCorePlatformTests(TestCase):
     def test_doctor_queue_and_duty_status(self):
         """Verify doctor workstation queue retrieval and duty status toggling."""
         # Query doctor queue
-        res = self.client.get(f'/api/v1/doctors/{self.doc_gm.id}/queue/')
+        res = self.client.get(f'/api/v1/doctors/{self.doc_gm.id}/queue/', **self.doc_gm_headers)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         data = res.json()
         self.assertEqual(data['doctorId'], self.doc_gm.id)
         self.assertEqual(data['dutyStatus'], 'AVAILABLE')
-        
+
         # Update duty status to ON_BREAK
-        toggle_res = self.client.post(f'/api/v1/doctors/{self.doc_gm.id}/status/', {'dutyStatus': 'ON_BREAK'}, format='json')
+        toggle_res = self.client.post(
+            f'/api/v1/doctors/{self.doc_gm.id}/status/',
+            {'dutyStatus': 'ON_BREAK'},
+            format='json',
+            **self.doc_gm_headers,
+        )
         self.assertEqual(toggle_res.status_code, status.HTTP_200_OK)
         self.assertEqual(toggle_res.json()['dutyStatus'], 'ON_BREAK')
-        
+
         # Verify persistence
         self.doc_gm.refresh_from_db()
         self.assertEqual(self.doc_gm.duty_status, 'ON_BREAK')
@@ -270,17 +381,17 @@ class FlowCareCorePlatformTests(TestCase):
             'departmentId': 'DEP-GM',
             'assignedDoctorId': 'DOC-001',
             'visitReason': 'Suspected angina'
-        }, format='json')
+        }, format='json', **self.rec_headers)
         visit_id = reg_res.json()['visitId']
-        
-        # Refer to Cardiology specialist
+
+        # Refer to Cardiology specialist (by Doctor A)
         ref_payload = {
             'visitId': visit_id,
             'targetDoctorId': 'DOC-002',
             'referralNotes': 'Abnormal ECG, urgent cardiology evaluation requested',
             'priority': 'URGENT'
         }
-        ref_res = self.client.post('/api/v1/doctor/refer-specialist/', ref_payload, format='json')
+        ref_res = self.client.post('/api/v1/doctor/refer-specialist/', ref_payload, format='json', **self.doc_gm_headers)
         self.assertEqual(ref_res.status_code, status.HTTP_200_OK)
         ref_data = ref_res.json()
         self.assertTrue(ref_data['success'])
@@ -297,14 +408,16 @@ class FlowCareCorePlatformTests(TestCase):
             'fullName': 'Meena Sundaram',
             'departmentId': 'DEP-GM',
             'visitReason': 'Health checkup'
-        }, format='json')
+        }, format='json', **self.rec_headers)
         visit_id = reg_res.json()['visitId']
-        
-        # Create caregiver pass
+        visit_token = reg_res.json()['accessToken']
+
+        # Create caregiver pass authorized by patient visit token
         cg_res = self.client.post(f'/api/v1/visits/{visit_id}/caregivers/', {
             'caregiverName': 'Arjun Sundaram (Son)',
             'relationship': 'Son',
-            'caregiverPhone': '+91 97777 88888'
+            'caregiverPhone': '+91 97777 88888',
+            'visitAccessToken': visit_token
         }, format='json')
         self.assertEqual(cg_res.status_code, status.HTTP_201_CREATED)
         cg_token = cg_res.json()['accessToken']
@@ -333,16 +446,16 @@ class FlowCareCorePlatformTests(TestCase):
         )
         
         # Approval 1
-        app_res1 = self.client.post(f'/api/v1/admin/recommendations/{rec.id}/approve/')
+        app_res1 = self.client.post(f'/api/v1/admin/recommendations/{rec.id}/approve/', **self.admin_headers)
         self.assertEqual(app_res1.status_code, status.HTTP_200_OK)
         self.assertTrue(app_res1.json()['success'])
-        
+
         self.dept_lab.refresh_from_db()
         self.assertEqual(self.dept_lab.active_counters, 3)
         self.assertEqual(self.dept_lab.estimated_wait_minutes, 45)
-        
+
         # Approval 2: idempotent
-        app_res2 = self.client.post(f'/api/v1/admin/recommendations/{rec.id}/approve/')
+        app_res2 = self.client.post(f'/api/v1/admin/recommendations/{rec.id}/approve/', **self.admin_headers)
         self.assertEqual(app_res2.status_code, status.HTTP_200_OK)
         self.assertTrue(app_res2.json()['success'])
 
@@ -383,24 +496,12 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertEqual(eval_result['proposed_scenarios'][1]['queue_clearance_minutes'], 100)
 
     def test_individual_doctor_authentication_and_profile_resolution(self):
-        """Verify each doctor authenticates with an individual account and receives their specific profile."""
-        from django.contrib.auth.models import User
-        
-        # Provision individual user accounts for Doctor A and Doctor B
-        user_mehta, _ = User.objects.get_or_create(username='dr.mehta', defaults={'email': 'dr.mehta@flowcare.hospital'})
-        user_mehta.set_password('Doctor@123')
-        user_mehta.save()
-        self.doc_gm.user = user_mehta
-        self.doc_gm.save()
-
-        user_iyer, _ = User.objects.get_or_create(username='dr.iyer', defaults={'email': 'dr.iyer@flowcare.hospital'})
-        user_iyer.set_password('Doctor@123')
-        user_iyer.save()
-        self.doc_card.user = user_iyer
-        self.doc_card.save()
+        """Verify each doctor authenticates with an individual hashed account and receives their specific profile."""
+        pw_a = self.test_passwords['doc_gm']
+        pw_b = self.test_passwords['doc_card']
 
         # Login Doctor A
-        res_a = self.client.post('/api/v1/auth/login/', {'username': 'dr.mehta', 'password': 'Doctor@123'}, format='json')
+        res_a = self.client.post('/api/v1/auth/login/', {'username': 'test.doc.mehta', 'password': pw_a}, format='json')
         self.assertEqual(res_a.status_code, status.HTTP_200_OK)
         user_a = res_a.json()['user']
         self.assertEqual(user_a['doctorId'], 'DOC-001')
@@ -410,7 +511,7 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertEqual(user_a['roomNumber'], 'Room 103')
 
         # Login Doctor B
-        res_b = self.client.post('/api/v1/auth/login/', {'username': 'dr.iyer', 'password': 'Doctor@123'}, format='json')
+        res_b = self.client.post('/api/v1/auth/login/', {'username': 'test.doc.iyer', 'password': pw_b}, format='json')
         self.assertEqual(res_b.status_code, status.HTTP_200_OK)
         user_b = res_b.json()['user']
         self.assertEqual(user_b['doctorId'], 'DOC-002')
@@ -433,7 +534,7 @@ class FlowCareCorePlatformTests(TestCase):
             'isEmergency': False,
             'preferredLanguage': 'en',
             'hasSmartphone': True
-        }, format='json')
+        }, format='json', **self.rec_headers)
         self.assertEqual(reg1.status_code, status.HTTP_201_CREATED)
         token1 = reg1.json()['token']
 
@@ -449,19 +550,19 @@ class FlowCareCorePlatformTests(TestCase):
             'isEmergency': False,
             'preferredLanguage': 'en',
             'hasSmartphone': True
-        }, format='json')
+        }, format='json', **self.rec_headers)
         self.assertEqual(reg2.status_code, status.HTTP_201_CREATED)
         token2 = reg2.json()['token']
 
         # Fetch Doctor A queue -> Must only see Aarav Patel (token1), NOT Kavita Sen (token2)
-        q_doc_a = self.client.get('/api/v1/doctors/DOC-001/queue/')
+        q_doc_a = self.client.get('/api/v1/doctors/DOC-001/queue/', **self.doc_gm_headers)
         self.assertEqual(q_doc_a.status_code, status.HTTP_200_OK)
         tokens_a = [p['token'] for p in q_doc_a.json()['waitingPatients']]
         self.assertIn(token1, tokens_a)
         self.assertNotIn(token2, tokens_a)
 
         # Fetch Doctor B queue -> Must only see Kavita Sen (token2), NOT Aarav Patel (token1)
-        q_doc_b = self.client.get('/api/v1/doctors/DOC-002/queue/')
+        q_doc_b = self.client.get('/api/v1/doctors/DOC-002/queue/', **self.doc_card_headers)
         self.assertEqual(q_doc_b.status_code, status.HTTP_200_OK)
         tokens_b = [p['token'] for p in q_doc_b.json()['waitingPatients']]
         self.assertIn(token2, tokens_b)
@@ -478,18 +579,18 @@ class FlowCareCorePlatformTests(TestCase):
             'departmentId': 'DEP-GM',
             'assignedDoctorId': 'DOC-001',
             'priority': 'NORMAL'
-        }, format='json')
+        }, format='json', **self.rec_headers)
         v_data = reg.json()
         visit_id = v_data['visitId']
         q_id = v_data['queueId']
 
         # 2. Call patient (WAITING -> CALLED)
-        call_res = self.client.post(f'/api/v1/queues/{q_id}/call/')
+        call_res = self.client.post(f'/api/v1/queues/{q_id}/call/', **self.doc_gm_headers)
         self.assertEqual(call_res.status_code, status.HTTP_200_OK)
         self.assertEqual(call_res.json()['status'], 'CALLED')
 
         # 3. Start consultation (CALLED -> IN_SERVICE)
-        start_res = self.client.post(f'/api/v1/queues/{q_id}/start/')
+        start_res = self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
         self.assertEqual(start_res.status_code, status.HTTP_200_OK)
         self.assertEqual(start_res.json()['status'], 'IN_SERVICE')
         self.doc_gm.refresh_from_db()
@@ -501,7 +602,7 @@ class FlowCareCorePlatformTests(TestCase):
             'clinicalNotes': 'Acute fever and myalgia. Platelet count check required.',
             'requestedService': 'Complete Blood Count & Serology',
             'requiresFollowUp': True
-        }, format='json')
+        }, format='json', **self.doc_gm_headers)
         self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
         c_data = comp_res.json()
         self.assertTrue(c_data['success'])
@@ -522,25 +623,25 @@ class FlowCareCorePlatformTests(TestCase):
             'departmentId': 'DEP-GM',
             'assignedDoctorId': 'DOC-001',
             'priority': 'URGENT'
-        }, format='json')
+        }, format='json', **self.rec_headers)
         visit_id = reg.json()['visitId']
         q_id = reg.json()['queueId']
 
         # Start and Complete with Specialist Referral
-        self.client.post(f'/api/v1/queues/{q_id}/start/')
+        self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
         ref_res = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
             'nextAction': 'SPECIALIST',
             'targetDoctorId': 'DOC-002',
             'referralNotes': 'Suspected arrhythmia and hypertensive crisis.',
             'priority': 'URGENT'
-        }, format='json')
+        }, format='json', **self.doc_gm_headers)
         self.assertEqual(ref_res.status_code, status.HTTP_200_OK)
         r_data = ref_res.json()
         self.assertTrue(r_data['success'])
         self.assertEqual(r_data['nextAction'], 'SPECIALIST')
 
         # Verify receiving specialist's queue immediately receives patient
-        q_doc_b = self.client.get('/api/v1/doctors/DOC-002/queue/')
+        q_doc_b = self.client.get('/api/v1/doctors/DOC-002/queue/', **self.doc_card_headers)
         self.assertEqual(q_doc_b.status_code, status.HTTP_200_OK)
         spec_waiting = q_doc_b.json()['waitingPatients']
         referred_patient = next((p for p in spec_waiting if p['patientName'] == 'Anand Verma'), None)
@@ -557,20 +658,20 @@ class FlowCareCorePlatformTests(TestCase):
             'departmentId': 'DEP-GM',
             'assignedDoctorId': 'DOC-001',
             'priority': 'NORMAL'
-        }, format='json')
+        }, format='json', **self.rec_headers)
         visit_id = reg.json()['visitId']
         q_id = reg.json()['queueId']
 
         # Complete consultation with Lab referral
-        self.client.post(f'/api/v1/queues/{q_id}/start/')
+        self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
         self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
             'nextAction': 'LAB',
             'requestedService': 'CBC & Hemoglobin Profile',
             'requiresFollowUp': True
-        }, format='json')
+        }, format='json', **self.doc_gm_headers)
 
         # Lab marks results ready
-        res_ready = self.client.post(f'/api/v1/diagnostics/{visit_id}/results-ready/')
+        res_ready = self.client.post(f'/api/v1/diagnostics/{visit_id}/results-ready/', **self.lab_headers)
         self.assertEqual(res_ready.status_code, status.HTTP_200_OK)
         r_data = res_ready.json()
         self.assertTrue(r_data['success'])
@@ -578,7 +679,7 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertIn('FU-', r_data['followUpToken'])
 
         # Verify patient is now in Doctor A's follow-up queue
-        q_doc_a = self.client.get('/api/v1/doctors/DOC-001/queue/')
+        q_doc_a = self.client.get('/api/v1/doctors/DOC-001/queue/', **self.doc_gm_headers)
         self.assertEqual(q_doc_a.status_code, status.HTTP_200_OK)
         follow_ups = q_doc_a.json()['followUpPatients']
         fu_patient = next((p for p in follow_ups if p['patientName'] == 'Suman Rao'), None)
@@ -587,17 +688,17 @@ class FlowCareCorePlatformTests(TestCase):
 
     def test_cross_doctor_access_authorization_boundary(self):
         """Verify Doctor A cannot access Doctor B's private queue without administrator privileges."""
-        # Doctor A requests their own queue with Doctor A token -> HTTP 200 OK
-        res_own = self.client.get('/api/v1/doctors/DOC-001/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-doc-doc-001')
+        # Doctor A requests their own queue with Doctor A session token -> HTTP 200 OK
+        res_own = self.client.get('/api/v1/doctors/DOC-001/queue/', **self.doc_gm_headers)
         self.assertEqual(res_own.status_code, status.HTTP_200_OK)
 
         # Doctor A attempts to inspect Doctor B's queue -> HTTP 403 FORBIDDEN
-        res_cross = self.client.get('/api/v1/doctors/DOC-002/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-doc-doc-001')
+        res_cross = self.client.get('/api/v1/doctors/DOC-002/queue/', **self.doc_gm_headers)
         self.assertEqual(res_cross.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIn('Unauthorized', res_cross.json()['error']['message'])
 
         # Administrator can inspect any doctor queue for supervision -> HTTP 200 OK
-        res_admin = self.client.get('/api/v1/doctors/DOC-002/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-admin-1')
+        res_admin = self.client.get('/api/v1/doctors/DOC-002/queue/', **self.admin_headers)
         self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
 
     def test_simulation_api_camelcase_contract(self):
@@ -607,7 +708,7 @@ class FlowCareCorePlatformTests(TestCase):
             'waitingPatients': 30,
             'currentActiveCounters': 1,
             'avgServiceDurationMinutes': 10.0
-        }, format='json')
+        }, format='json', **self.admin_headers)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         data = res.json()
         self.assertIn('proposedScenarios', data)
@@ -620,6 +721,7 @@ class FlowCareCorePlatformTests(TestCase):
     def test_provision_staff_accounts_and_individual_authentication(self):
         """Verify provision_staff_accounts creates individual secure accounts for all staff members."""
         import os
+        import json
         from django.core.management import call_command
         import tempfile
 
@@ -629,14 +731,16 @@ class FlowCareCorePlatformTests(TestCase):
         try:
             call_command('provision_staff_accounts', output=temp_path, reset_passwords=True)
             self.assertTrue(os.path.exists(temp_path))
-
-            # Test login as provisioned receptionist
-            res_rec = self.client.post('/api/v1/auth/login/', {
-                'username': 'reception.priya.verma',
-                'password': 'Staff@123'  # Testing login endpoint resolution
+            with open(temp_path, 'r', encoding='utf-8') as f:
+                provisioned = json.load(f)
+            accounts = provisioned.get('accounts', []) if isinstance(provisioned, dict) else provisioned
+            self.assertTrue(len(accounts) >= 1)
+            sample = accounts[0]
+            res_ok = self.client.post('/api/v1/auth/login/', {
+                'username': sample['username'],
+                'password': sample['password']
             }, format='json')
-            # Should resolve account (either 200 or 401 if password was randomly reset)
-            self.assertIn(res_rec.status_code, [status.HTTP_200_OK, status.HTTP_401_UNAUTHORIZED])
+            self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -654,13 +758,13 @@ class FlowCareCorePlatformTests(TestCase):
             'departmentId': 'DEP-GM',
             'assignedDoctorId': 'DOC-001',
             'priority': 'URGENT'
-        }, format='json')
+        }, format='json', **self.rec_headers)
         visit_id = reg.json()['visitId']
         q_id = reg.json()['queueId']
 
         # Start consultation
-        self.client.post(f'/api/v1/queues/{q_id}/call/')
-        self.client.post(f'/api/v1/queues/{q_id}/start/')
+        self.client.post(f'/api/v1/queues/{q_id}/call/', **self.doc_gm_headers)
+        self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
 
         # 1. Doctor orders STAT diagnostic referral
         res_comp = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
@@ -670,7 +774,7 @@ class FlowCareCorePlatformTests(TestCase):
             'clinicalInstructions': 'Immediate stat phlebotomy; notify Dr. Mehta on completion',
             'assistanceRequired': 'WHEELCHAIR',
             'requiresFollowUp': True,
-        }, format='json')
+        }, format='json', **self.doc_gm_headers)
         self.assertEqual(res_comp.status_code, status.HTTP_200_OK)
         c_data = res_comp.json()
         self.assertTrue(c_data['success'])
@@ -685,7 +789,7 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertEqual(ref.assistance_required, 'WHEELCHAIR')
 
         # 2. Laboratory workstation displays STAT referral
-        res_lab = self.client.get('/api/v1/laboratory/workstation/')
+        res_lab = self.client.get('/api/v1/laboratory/workstation/', **self.lab_headers)
         self.assertEqual(res_lab.status_code, status.HTTP_200_OK)
         lab_json = res_lab.json()
         self.assertTrue(any(r['id'] == ref.id for r in lab_json['statRequests']))
@@ -694,34 +798,34 @@ class FlowCareCorePlatformTests(TestCase):
         # 3. Laboratory staff acknowledges STAT referral
         res_ack = self.client.post(f'/api/v1/laboratory/referrals/{ref.id}/acknowledge/', {
             'staffName': 'Arun Nair (Senior Phlebotomist)'
-        }, format='json')
+        }, format='json', **self.lab_headers)
         self.assertEqual(res_ack.status_code, status.HTTP_200_OK)
         ref.refresh_from_db()
         self.assertEqual(ref.status, 'ACKNOWLEDGED')
         self.assertIsNotNone(ref.acknowledged_at)
-        self.assertEqual(ref.acknowledged_by, 'Arun Nair (Senior Phlebotomist)')
+        self.assertEqual(ref.acknowledged_by, 'Arun Nair')
 
         # 4. Laboratory starts procedure
-        res_start = self.client.post(f'/api/v1/laboratory/referrals/{ref.id}/start-service/', format='json')
+        res_start = self.client.post(f'/api/v1/laboratory/referrals/{ref.id}/start-service/', format='json', **self.lab_headers)
         self.assertEqual(res_start.status_code, status.HTTP_200_OK)
         ref.refresh_from_db()
         self.assertEqual(ref.status, 'IN_SERVICE')
 
         # 5. Laboratory completes sample collection
-        res_sample = self.client.post(f'/api/v1/diagnostics/{visit_id}/sample-collected/', format='json')
+        res_sample = self.client.post(f'/api/v1/diagnostics/{visit_id}/sample-collected/', format='json', **self.lab_headers)
         self.assertEqual(res_sample.status_code, status.HTTP_200_OK)
 
         # 6. Laboratory publishes verified results -> automatically schedules Doctor Round 2 follow-up!
         res_ready = self.client.post(f'/api/v1/diagnostics/{visit_id}/results-ready/', {
             'resultsSummary': 'Cardiac Troponin-I: 0.85 ng/mL (ELEVATED - Positive for NSTEMI/Infarction)'
-        }, format='json')
+        }, format='json', **self.lab_headers)
         self.assertEqual(res_ready.status_code, status.HTTP_200_OK)
         ref.refresh_from_db()
         self.assertEqual(ref.status, 'RESULTS_READY')
         self.assertIn('ELEVATED', ref.results_summary)
 
         # Verify Round 2 follow-up queue entry exists in Dr. Mehta's queue
-        q_doc = self.client.get(f'/api/v1/doctors/{self.doc_gm.id}/queue/')
+        q_doc = self.client.get(f'/api/v1/doctors/{self.doc_gm.id}/queue/', **self.doc_gm_headers)
         self.assertEqual(q_doc.status_code, status.HTTP_200_OK)
         doc_json = q_doc.json()
         self.assertTrue(any(p['visitId'] == visit_id for p in doc_json['followUpPatients']))
@@ -729,7 +833,7 @@ class FlowCareCorePlatformTests(TestCase):
         # 7. Doctor reviews diagnostic results
         res_review = self.client.post(f'/api/v1/doctor/referrals/{ref.id}/review/', {
             'doctorName': 'Dr. Ramesh Mehta'
-        }, format='json')
+        }, format='json', **self.doc_gm_headers)
         self.assertEqual(res_review.status_code, status.HTTP_200_OK)
         ref.refresh_from_db()
         self.assertEqual(ref.status, 'REVIEWED')
@@ -739,29 +843,29 @@ class FlowCareCorePlatformTests(TestCase):
         """Verify dedicated Emergency Department transfer activates emergency pathway and records transfer."""
         from hospital.models import EmergencyTransfer
 
-        # Register patient
+        # Register OPD patient with Dr. Mehta who subsequently deteriorates during consultation
         reg = self.client.post('/api/v1/visits/register/', {
             'fullName': 'Kapil Dev',
             'age': 65,
             'gender': 'MALE',
-            'visitReason': 'Acute cardiac shock and severe syncope',
+            'visitReason': 'Dizziness and worsening chest tightness',
             'departmentId': 'DEP-GM',
             'assignedDoctorId': 'DOC-001',
-            'priority': 'EMERGENCY'
-        }, format='json')
+            'priority': 'URGENT'
+        }, format='json', **self.rec_headers)
         visit_id = reg.json()['visitId']
         q_id = reg.json()['queueId']
 
         # Start consultation
-        self.client.post(f'/api/v1/queues/{q_id}/call/')
-        self.client.post(f'/api/v1/queues/{q_id}/start/')
+        self.client.post(f'/api/v1/queues/{q_id}/call/', **self.doc_gm_headers)
+        self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
 
         res_ed = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
             'nextAction': 'EMERGENCY_TRANSFER',
             'transferReason': 'Acute hemodynamic collapse; urgent trauma bay resuscitation required',
             'transportMode': 'STRETCHER_ESCORT',
             'clinicalVitals': 'BP 80/50, HR 135 bpm, SpO2 88%'
-        }, format='json')
+        }, format='json', **self.doc_gm_headers)
         self.assertEqual(res_ed.status_code, status.HTTP_200_OK)
         
         # Verify EmergencyTransfer model record
@@ -771,15 +875,471 @@ class FlowCareCorePlatformTests(TestCase):
         self.assertEqual(transfer.transport_mode, 'STRETCHER_ESCORT')
 
         # Verify emergency transfer list endpoint
-        res_list = self.client.get('/api/v1/emergency/transfers/')
+        res_list = self.client.get('/api/v1/emergency/transfers/', **self.doc_emerg_headers)
         self.assertEqual(res_list.status_code, status.HTTP_200_OK)
         self.assertTrue(any(t['id'] == transfer.id for t in res_list.json()))
 
         # Verify receiving emergency staff acknowledgement
         res_ack = self.client.post(f'/api/v1/emergency/transfers/{transfer.id}/acknowledge/', {
             'staffName': 'Dr. Alok Verma (Trauma Lead)'
-        }, format='json')
+        }, format='json', **self.doc_emerg_headers)
         self.assertEqual(res_ack.status_code, status.HTTP_200_OK)
         transfer.refresh_from_db()
         self.assertEqual(transfer.status, 'ACKNOWLEDGED')
         self.assertEqual(transfer.acknowledged_by, 'Dr. Alok Verma (Trauma Lead)')
+
+    def test_authentication_failures_session_lifecycle_and_rate_limiting(self):
+        """Verify invalid credentials, inactive accounts, session revocation/expiry, and rate limits."""
+        from datetime import timedelta
+        from hospital.views import _FAILED_LOGIN_ATTEMPTS
+        _FAILED_LOGIN_ATTEMPTS.clear()
+
+        # 1. Missing/invalid bearer on /auth/me/ -> 401 (no silent admin fallback)
+        self.assertEqual(self.client.get('/api/v1/auth/me/').status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            self.client.get('/api/v1/auth/me/', HTTP_AUTHORIZATION='Bearer forged-token-xyz').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # 2. Valid session works on /auth/me/, then logout revokes it
+        res_login = self.client.post('/api/v1/auth/login/', {
+            'username': 'test.rec.priya',
+            'password': self.test_passwords['rec'],
+        }, format='json')
+        self.assertEqual(res_login.status_code, status.HTTP_200_OK)
+        tok = res_login.json()['token']
+        hdr = {'HTTP_AUTHORIZATION': f'Bearer {tok}'}
+        self.assertEqual(self.client.get('/api/v1/auth/me/', **hdr).status_code, status.HTTP_200_OK)
+
+        res_logout = self.client.post('/api/v1/auth/logout/', **hdr)
+        self.assertEqual(res_logout.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.client.get('/api/v1/auth/me/', **hdr).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # 3. Expired session returns 401
+        u = User.objects.get(username='test.rec.priya')
+        expired_tok = 'fc_expired_' + secrets.token_hex(8)
+        StaffSession.objects.create(
+            token=expired_tok,
+            user=u,
+            role='RECEPTIONIST',
+            expires_at=timezone.now() - timedelta(minutes=5),
+        )
+        self.assertEqual(
+            self.client.get('/api/v1/auth/me/', HTTP_AUTHORIZATION=f'Bearer {expired_tok}').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # 4. Deactivated user cannot log in (403)
+        u.is_active = False
+        u.save()
+        res_inactive = self.client.post('/api/v1/auth/login/', {
+            'username': 'test.rec.priya',
+            'password': self.test_passwords['rec'],
+        }, format='json')
+        self.assertEqual(res_inactive.status_code, status.HTTP_403_FORBIDDEN)
+        u.is_active = True
+        u.save()
+
+        # 5. Rate limiter blocks after 10 wrong password attempts
+        for _ in range(10):
+            res_bad = self.client.post('/api/v1/auth/login/', {
+                'username': 'test.rec.priya',
+                'password': 'definitely-wrong-password',
+            }, format='json')
+            self.assertEqual(res_bad.status_code, status.HTTP_401_UNAUTHORIZED)
+        res_limited = self.client.post('/api/v1/auth/login/', {
+            'username': 'test.rec.priya',
+            'password': self.test_passwords['rec'],
+        }, format='json')
+        self.assertEqual(res_limited.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        _FAILED_LOGIN_ATTEMPTS.clear()
+
+    def test_strict_role_based_access_control_boundaries(self):
+        """Verify unauthenticated and cross-role requests are rejected with 401/403."""
+        # Register a visit with DOC-001 as Receptionist
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'RBAC Patient',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'visitReason': 'RBAC check'
+        }, format='json', **self.rec_headers)
+        self.assertEqual(reg.status_code, status.HTTP_201_CREATED)
+        visit_id = reg.json()['visitId']
+        queue_id = reg.json()['queueId']
+
+        # Unauthenticated clinical / admin actions -> 401
+        self.assertEqual(self.client.post('/api/v1/visits/register/', {}, format='json').status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.client.get('/api/v1/admin/staff-accounts/').status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Receptionist cannot run admin actions, lab actions, or complete consultations -> 403
+        self.assertEqual(self.client.get('/api/v1/admin/staff-accounts/', **self.rec_headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {'nextAction': 'COMPLETE'}, format='json', **self.rec_headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(f'/api/v1/diagnostics/{visit_id}/results-ready/', **self.rec_headers).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Doctor B (Cardiology) cannot hijack Doctor A's queue item -> 403
+        self.assertEqual(self.client.post(f'/api/v1/queues/{queue_id}/call/', **self.doc_card_headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {'nextAction': 'COMPLETE'}, format='json', **self.doc_card_headers).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Lab Staff and Admin cannot sign off clinical doctor completion -> 403
+        self.assertEqual(self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {'nextAction': 'COMPLETE'}, format='json', **self.lab_headers).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {'nextAction': 'COMPLETE'}, format='json', **self.admin_headers).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_portal_privacy_and_priority_tampering_protection(self):
+        """Verify invalid portal/caregiver tokens return 404 and patients cannot tamper priority."""
+        self.assertEqual(self.client.get('/api/v1/patient/portal/invalid-nonexistent-token/').status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.get('/api/v1/caregiver/portal/invalid-care-token/').status_code, status.HTTP_404_NOT_FOUND)
+
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Portal Guard Patient',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'visitReason': 'Routine check'
+        }, format='json', **self.rec_headers)
+        token = reg.json()['accessToken']
+
+        # Attempting to inject clinical priority via patient preferences must return 403
+        tamper = self.client.post(f'/api/v1/patient/preferences/{token}/', {'priority': 'EMERGENCY'}, format='json')
+        self.assertEqual(tamper.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_simulation_validation_and_edge_cases(self):
+        """Verify SimPy handles 0 waiting patients cleanly and rejects invalid bounds with 400."""
+        sim_zero = run_discrete_event_simulation(waiting_patients=0, service_duration_mean=10.0, active_counters=1)
+        self.assertEqual(sim_zero['queue_clearance_minutes'], 0)
+        self.assertEqual(sim_zero['avg_wait_time_minutes'], 0)
+
+        eval_zero = evaluate_capacity_scenarios('DEP-LAB', waiting_patients=0, current_counters=1, service_duration_mean=10.0)
+        self.assertEqual(eval_zero['baseline']['queueClearanceMinutes'], 0)
+        self.assertEqual(eval_zero['estimatedWaitReductionPercent'], 0.0)
+
+        # Invalid API inputs -> 400
+        res_bad = self.client.post('/api/v1/simulations/run/', {
+            'departmentId': 'DEP-LAB',
+            'waitingPatients': -5,
+            'currentActiveCounters': 0,
+            'avgServiceDurationMinutes': 0,
+        }, format='json', **self.admin_headers)
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_pharmacy_dispense_and_admin_staff_management(self):
+        """Verify end-to-end pharmacy dispensing closure and admin account rotation/deactivation."""
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Pharm Flow Patient',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'visitReason': 'Fever'
+        }, format='json', **self.rec_headers)
+        visit_id = reg.json()['visitId']
+        q_id = reg.json()['queueId']
+
+        self.client.post(f'/api/v1/queues/{q_id}/call/', **self.doc_gm_headers)
+        self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
+        comp = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'PHARMACY',
+            'clinicalNotes': 'Paracetamol 650mg TDS',
+            'requiresFinalReview': False
+        }, format='json', **self.doc_gm_headers)
+        self.assertEqual(comp.status_code, status.HTTP_200_OK)
+
+        disp = self.client.post(f'/api/v1/pharmacy/dispense/{visit_id}/', {'medicationDispensed': True}, format='json', **self.pharm_headers)
+        self.assertEqual(disp.status_code, status.HTTP_200_OK)
+        v = Visit.objects.get(id=visit_id)
+        self.assertEqual(v.status, 'COMPLETED')
+
+        # Admin lists and rotates a doctor password
+        res_list = self.client.get('/api/v1/admin/staff-accounts/', **self.admin_headers)
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_list.json()['totalEmployees'] >= 5)
+
+        res_rot = self.client.post('/api/v1/admin/staff-accounts/', {
+            'username': 'test.doc.iyer',
+            'resetPassword': True
+        }, format='json', **self.admin_headers)
+        self.assertEqual(res_rot.status_code, status.HTTP_200_OK)
+        new_pw = res_rot.json().get('generatedPassword')
+        self.assertTrue(new_pw and len(new_pw) >= 12)
+        res_new_login = self.client.post('/api/v1/auth/login/', {'username': 'test.doc.iyer', 'password': new_pw}, format='json')
+        self.assertEqual(res_new_login.status_code, status.HTTP_200_OK)
+
+    def test_canonical_complete_patient_lifecycle_and_qr_sync(self):
+        """
+        Verify complete canonical 16-step hospital lifecycle on single persistent visit identity:
+        Registration -> Initial Doctor -> Multi-Test Lab + Report Upload -> Protected Download ->
+        Doctor Report Review + Rx -> Pharmacy Verification/Item Dispense -> Final Doctor Review ->
+        Authorized Discharge -> Patient Companion & Admin Flow Consistency.
+        """
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # 1. Register patient (must NOT create stale PENDING Diagnostic Laboratory placeholder stage)
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Canonical Lifecycle Patient',
+            'age': 52,
+            'gender': 'FEMALE',
+            'contactPhone': '+91 98888 12345',
+            'visitReason': 'Persistent fever & weakness',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'NORMAL',
+            'preferredLanguage': 'hi',
+        }, format='json', **self.rec_headers)
+        self.assertEqual(reg.status_code, status.HTTP_201_CREATED)
+        visit_id = reg.json()['visitId']
+        q1_id = reg.json()['queueId']
+        access_tok = reg.json()['accessToken']
+
+        portal_0 = self.client.get(f'/api/v1/patient/portal/{access_tok}/').json()
+        self.assertEqual(len(portal_0['journeyTimeline']), 2)
+        self.assertEqual(portal_0['journeyTimeline'][0]['status'], 'COMPLETED')
+        self.assertEqual(portal_0['journeyTimeline'][1]['status'], 'WAITING')
+
+        # 2. Initial doctor call -> start -> complete ordering MULTIPLE diagnostic tests
+        self.assertEqual(self.client.post(f'/api/v1/queues/{q1_id}/call/', **self.doc_gm_headers).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/v1/queues/{q1_id}/start/', **self.doc_gm_headers).status_code, 200)
+        comp_lab = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'ROUTINE_DIAGNOSTIC',
+            'tests': ['Complete Blood Count (CBC)', 'Random Blood Glucose'],
+            'clinicalNotes': 'Rule out typhoid & anemia',
+            'requiresFollowUp': True,
+        }, format='json', **self.doc_gm_headers)
+        self.assertEqual(comp_lab.status_code, status.HTTP_200_OK)
+        ref_id = comp_lab.json()['referralId']
+
+        # Duplicate order of same test must return 409 Conflict
+        dup_lab = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'ROUTINE_DIAGNOSTIC',
+            'tests': ['Complete Blood Count (CBC)'],
+        }, format='json', **self.doc_gm_headers)
+        self.assertEqual(dup_lab.status_code, status.HTTP_409_CONFLICT)
+
+        # 3. Laboratory workstation sees both test orders; premature finalize blocked while tests pending
+        ws = self.client.get('/api/v1/laboratory/workstation/', **self.lab_headers).json()
+        ref_data = next(r for r in ws['referrals'] if r['id'] == ref_id)
+        self.assertEqual(len(ref_data['testOrders']), 2)
+        ord_cbc, ord_glucose = ref_data['testOrders'][0], ref_data['testOrders'][1]
+
+        self.assertEqual(self.client.post(f'/api/v1/laboratory/referrals/{ref_id}/acknowledge/', **self.lab_headers).status_code, 200)
+        self.assertEqual(self.client.post('/api/v1/laboratory/check-in/', {'visitId': visit_id}, format='json', **self.lab_headers).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/v1/laboratory/referrals/{ref_id}/start-service/', **self.lab_headers).status_code, 200)
+
+        # Complete only test 1 + upload synthetic report file
+        self.assertEqual(self.client.post(
+            f"/api/v1/laboratory/orders/{ord_cbc['id']}/transition/",
+            {'action': 'FINALIZE_REPORT', 'resultValue': '13.4', 'unit': 'g/dL', 'findingsNotes': 'Normal CBC'},
+            format='json', **self.lab_headers
+        ).status_code, 200)
+        report_file = SimpleUploadedFile('synthetic_cbc.txt', b'FlowCare Synthetic Hematology Report: WBC 7100, Hb 13.4 g/dL', content_type='text/plain')
+        up_res = self.client.post(f"/api/v1/laboratory/orders/{ord_cbc['id']}/upload-report/", {'file': report_file}, **self.lab_headers)
+        self.assertEqual(up_res.status_code, 200)
+
+        # Protected report download: anonymous 403, doctor 200, patient accessToken 200
+        self.assertEqual(self.client.get(f"/api/v1/diagnostics/reports/{ord_cbc['id']}/download/").status_code, 403)
+        self.assertEqual(self.client.get(f"/api/v1/diagnostics/reports/{ord_cbc['id']}/download/", **self.doc_gm_headers).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/v1/diagnostics/reports/{ord_cbc['id']}/download/?accessToken={access_tok}").status_code, 200)
+
+        # Partial completion guard: cannot finalize referral while Glucose is still pending -> 409!
+        premature_fin = self.client.post(f'/api/v1/laboratory/referrals/{ref_id}/finalize/', **self.lab_headers)
+        self.assertEqual(premature_fin.status_code, 409)
+
+        # Complete test 2 -> finalize referral -> Patient returns to Doctor Round 2
+        self.assertEqual(self.client.post(
+            f"/api/v1/laboratory/orders/{ord_glucose['id']}/transition/",
+            {'action': 'FINALIZE_REPORT', 'resultValue': '98', 'unit': 'mg/dL', 'findingsNotes': 'Normal fasting glucose'},
+            format='json', **self.lab_headers
+        ).status_code, 200)
+        fin_res = self.client.post(f'/api/v1/laboratory/referrals/{ref_id}/finalize/', **self.lab_headers)
+        self.assertEqual(fin_res.status_code, 200)
+
+        # Premature discharge MUST fail (409) because reports haven't been reviewed yet!
+        premature_dc = self.client.post(f'/api/v1/doctor/visits/{visit_id}/discharge/', {}, format='json', **self.doc_gm_headers)
+        self.assertEqual(premature_dc.status_code, 409)
+
+        # 4. Doctor Round 2 reviews reports & prescribes structured medications with requiresFinalReview=True
+        dq2 = self.client.get('/api/v1/doctors/DOC-001/queue/', **self.doc_gm_headers).json()
+        fu_entry = next(p for p in dq2['followUpPatients'] if p['visitId'] == visit_id)
+        self.assertEqual(self.client.post(f'/api/v1/doctor/referrals/{ref_id}/review/', **self.doc_gm_headers).status_code, 200)
+        self.assertEqual(self.client.post(f"/api/v1/queues/{fu_entry['id']}/call/", **self.doc_gm_headers).status_code, 200)
+        self.assertEqual(self.client.post(f"/api/v1/queues/{fu_entry['id']}/start/", **self.doc_gm_headers).status_code, 200)
+
+        rx_res = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'PHARMACY',
+            'clinicalNotes': 'Antipyretic therapy',
+            'requiresFinalReview': True,
+            'prescriptionItems': [
+                {'medicationName': 'Tab Paracetamol 650mg', 'dosage': '650mg', 'frequency': 'TDS', 'duration': '3 days', 'prescribedQuantity': 9},
+                {'medicationName': 'ORS Sachet', 'dosage': '1 pack', 'frequency': 'PRN', 'duration': '3 days', 'prescribedQuantity': 3},
+            ],
+        }, format='json', **self.doc_gm_headers)
+        self.assertEqual(rx_res.status_code, 200)
+        rx_id = rx_res.json()['prescriptionId']
+
+        # 5. Pharmacy workstation verifies & dispenses items; pharmacist CANNOT edit dosage
+        p_ws = self.client.get('/api/v1/pharmacy/workstation/', **self.pharm_headers).json()
+        rx_data = next(r for r in p_ws['prescriptions'] if r['id'] == rx_id)
+        item_para = next(i for i in rx_data['items'] if 'Paracetamol' in i['medicationName'])
+        item_ors = next(i for i in rx_data['items'] if 'ORS' in i['medicationName'])
+
+        self.assertEqual(self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/acknowledge/', **self.pharm_headers).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/start-verification/', **self.pharm_headers).status_code, 200)
+
+        # Dosage modification by pharmacist must be 403 Forbidden
+        self.assertEqual(self.client.post(
+            f"/api/v1/pharmacy/prescriptions/{rx_id}/items/{item_para['id']}/dispense/",
+            {'action': 'DISPENSE', 'dosage': '1000mg'}, format='json', **self.pharm_headers
+        ).status_code, 403)
+
+        # Cannot complete pharmacy while item2 is still PENDING -> 409
+        self.assertEqual(self.client.post(
+            f"/api/v1/pharmacy/prescriptions/{rx_id}/items/{item_para['id']}/dispense/",
+            {'action': 'DISPENSE', 'dispensedQuantity': 9}, format='json', **self.pharm_headers
+        ).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/complete/', **self.pharm_headers).status_code, 409)
+
+        # Dispense item2 -> complete pharmacy -> forward for Final Doctor Review
+        self.assertEqual(self.client.post(
+            f"/api/v1/pharmacy/prescriptions/{rx_id}/items/{item_ors['id']}/dispense/",
+            {'action': 'DISPENSE', 'dispensedQuantity': 3}, format='json', **self.pharm_headers
+        ).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/complete/', **self.pharm_headers).status_code, 200)
+
+        # Visit MUST NOT be marked COMPLETED before final doctor review!
+        self.assertNotEqual(Visit.objects.get(id=visit_id).status, 'COMPLETED')
+
+        fr_res = self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/send-final-review/', {}, format='json', **self.pharm_headers)
+        self.assertEqual(fr_res.status_code, 200)
+
+        # 6. Final Doctor Review Round 3 & Doctor-Authorized Discharge
+        dq3 = self.client.get('/api/v1/doctors/DOC-001/queue/', **self.doc_gm_headers).json()
+        fr_entry = next(p for p in dq3['finalReviewPatients'] if p['visitId'] == visit_id)
+        self.assertEqual(self.client.post(f"/api/v1/queues/{fr_entry['id']}/call/", **self.doc_gm_headers).status_code, 200)
+        self.assertEqual(self.client.post(f"/api/v1/queues/{fr_entry['id']}/start/", **self.doc_gm_headers).status_code, 200)
+
+        # Non-doctor cannot discharge -> 403
+        self.assertEqual(self.client.post(f'/api/v1/doctor/visits/{visit_id}/discharge/', {}, format='json', **self.pharm_headers).status_code, 403)
+        self.assertEqual(self.client.post(f'/api/v1/doctor/visits/{visit_id}/discharge/', {}, format='json', **self.admin_headers).status_code, 403)
+
+        dc_res = self.client.post(f'/api/v1/doctor/visits/{visit_id}/discharge/', {
+            'finalInstructions': 'Hydrate well and complete 3-day paracetamol course.',
+            'followUpDate': 'After 7 days if fever persists',
+        }, format='json', **self.doc_gm_headers)
+        self.assertEqual(dc_res.status_code, 200)
+
+        # 7. Verify QR Companion reflects 100% completed canonical journey & zero stuck stages
+        portal_final = self.client.get(f'/api/v1/patient/portal/{access_tok}/').json()
+        self.assertEqual(portal_final['visitStatus'], 'COMPLETED')
+        self.assertEqual(portal_final['dischargeStatus'], 'AUTHORIZED')
+        self.assertTrue(all(st['status'] == 'COMPLETED' for st in portal_final['journeyTimeline']))
+        self.assertEqual(len(portal_final['pendingServices']), 0)
+        self.assertEqual(portal_final['dischargeSummary']['pharmacyStatus'], 'DISPENSED')
+        self.assertEqual(len(portal_final['dischargeSummary']['medications']), 2)
+        self.assertEqual(len(portal_final['dischargeSummary']['diagnosticServices']), 2)
+
+        # Admin operational dashboard reflects completed visit cleanly
+        dash = self.client.get('/api/v1/admin/dashboard/', **self.admin_headers).json()
+        self.assertGreaterEqual(dash['completedHospitalVisits'], 1)
+        self.assertIn('awaitingFinalReview', dash)
+
+    def test_pharmacy_partial_unavailable_and_doctor_unavailable_guard(self):
+        """Verify partial fill, unavailable medication notification, unavailable doctor guard, and clinical override."""
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Edge Pharmacy Patient',
+            'age': 60, 'gender': 'MALE', 'visitReason': 'Joint pain',
+            'departmentId': 'DEP-GM', 'assignedDoctorId': 'DOC-001', 'priority': 'NORMAL',
+        }, format='json', **self.rec_headers)
+        visit_id, q_id = reg.json()['visitId'], reg.json()['queueId']
+
+        self.client.post(f'/api/v1/queues/{q_id}/start/', **self.doc_gm_headers)
+        rx_res = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'PHARMACY',
+            'requiresFinalReview': True,
+            'prescriptionItems': [
+                {'medicationName': 'Tab Aceclofenac', 'dosage': '100mg', 'frequency': 'BID', 'duration': '5 days', 'prescribedQuantity': 10},
+                {'medicationName': 'Cap Pantoprazole', 'dosage': '40mg', 'frequency': 'OD', 'duration': '5 days', 'prescribedQuantity': 5},
+            ],
+        }, format='json', **self.doc_gm_headers)
+        rx_id = rx_res.json()['prescriptionId']
+        ws = self.client.get('/api/v1/pharmacy/workstation/', **self.pharm_headers).json()
+        rx_obj = next(r for r in ws['prescriptions'] if r['id'] == rx_id)
+        it1, it2 = rx_obj['items'][0], rx_obj['items'][1]
+
+        # Partial on item1, Unavailable on item2
+        self.assertEqual(self.client.post(
+            f"/api/v1/pharmacy/prescriptions/{rx_id}/items/{it1['id']}/dispense/",
+            {'action': 'PARTIAL', 'dispensedQuantity': 4, 'notes': 'Only 4 tablets left in bin'},
+            format='json', **self.pharm_headers
+        ).status_code, 200)
+        self.assertEqual(self.client.post(
+            f"/api/v1/pharmacy/prescriptions/{rx_id}/items/{it2['id']}/dispense/",
+            {'action': 'UNAVAILABLE', 'notes': 'Out of stock'},
+            format='json', **self.pharm_headers
+        ).status_code, 200)
+        rx_after = Prescription.objects.get(id=rx_id)
+        self.assertEqual(rx_after.status, 'UNAVAILABLE_PENDING_DOCTOR')
+
+        self.assertEqual(self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/complete/', **self.pharm_headers).status_code, 200)
+
+        # Mark DOC-001 OFF_DUTY -> send-final-review must reject 409 until reassigned!
+        self.client.post('/api/v1/doctors/DOC-001/status/', {'dutyStatus': 'OFF_DUTY'}, format='json', **self.doc_gm_headers)
+        fr_fail = self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/send-final-review/', {}, format='json', **self.pharm_headers)
+        self.assertEqual(fr_fail.status_code, 409)
+
+        # Restore DOC-001 AVAILABLE -> send-final-review succeeds; discharge blocked until clinical override for unavailable med
+        self.client.post('/api/v1/doctors/DOC-001/status/', {'dutyStatus': 'AVAILABLE'}, format='json', **self.doc_gm_headers)
+        self.assertEqual(self.client.post(f'/api/v1/pharmacy/prescriptions/{rx_id}/send-final-review/', {}, format='json', **self.pharm_headers).status_code, 200)
+
+        dc_blocked = self.client.post(f'/api/v1/doctor/visits/{visit_id}/discharge/', {}, format='json', **self.doc_gm_headers)
+        self.assertEqual(dc_blocked.status_code, 409)
+        dc_override = self.client.post(f'/api/v1/doctor/visits/{visit_id}/discharge/', {
+            'clinicalOverrideReason': 'Prescribed external generic substitute for Pantoprazole; patient educated.',
+            'finalInstructions': 'Collect Pantoprazole outside with Rx slip.',
+        }, format='json', **self.doc_gm_headers)
+        self.assertEqual(dc_override.status_code, 200)
+
+
+class FlowCareConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        self.dept_gm = Department.objects.create(
+            id='DEP-GM', name='General Medicine', code='GM',
+            floor='Ground Floor', location='Wing A Rooms 101-105',
+            total_counters=5, active_counters=2, estimated_wait_minutes=15
+        )
+        self.doc_gm = Doctor.objects.create(
+            id='DOC-001', name='Dr. Ramesh Mehta', department=self.dept_gm,
+            room_number='Room 103', specialization='Internal Medicine',
+            is_available=True, duty_status='AVAILABLE'
+        )
+
+    def test_concurrent_appointment_double_booking_prevented(self):
+        """Simultaneous requests for identical doctor/date/slot allow at most one active booking."""
+        results = []
+        barrier = threading.Barrier(2)
+
+        def _book(idx):
+            client = APIClient()
+            try:
+                barrier.wait(timeout=5)
+                res = client.post('/api/v1/appointments/book/', {
+                    'patientName': f'Concurrent Patient {idx}',
+                    'patientPhone': f'+91 90000 0000{idx}',
+                    'patientAge': 30 + idx,
+                    'patientGender': 'MALE',
+                    'departmentId': 'DEP-GM',
+                    'doctorId': 'DOC-001',
+                    'appointmentDate': '2026-12-15',
+                    'timeSlot': '11:00 AM',
+                    'symptoms': 'Concurrency test',
+                    'priority': 'ROUTINE'
+                }, format='json')
+                results.append(res.status_code)
+            finally:
+                connections.close_all()
+
+        t1 = threading.Thread(target=_book, args=(1,))
+        t2 = threading.Thread(target=_book, args=(2,))
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results.count(status.HTTP_201_CREATED), 1)
+        self.assertEqual(results.count(status.HTTP_409_CONFLICT), 1)
+        self.assertEqual(Appointment.objects.filter(doctor=self.doc_gm, appointment_date='2026-12-15', time_slot='11:00 AM').count(), 1)

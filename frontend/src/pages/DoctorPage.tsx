@@ -57,12 +57,20 @@ export const DoctorPage: React.FC = () => {
   }, [user?.doctorId]);
 
   // Operational state
-  const [activeQueueTab, setActiveQueueTab] = useState<'ALL' | 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'FOLLOW_UP' | 'COMPLETED'>('ALL');
+  const [activeQueueTab, setActiveQueueTab] = useState<'ALL' | 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'FOLLOW_UP' | 'FINAL_REVIEW' | 'COMPLETED'>('ALL');
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [dutyStatus, setDutyStatus] = useState('AVAILABLE');
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
   const [consultationSuccess, setConsultationSuccess] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [clinicalOverrideReason, setClinicalOverrideReason] = useState('');
+  const [followUpDate, setFollowUpDate] = useState('');
+  const [requiresFinalReview, setRequiresFinalReview] = useState(true);
+  const [rxItems, setRxItems] = useState([
+    { medicationName: 'Tab Paracetamol 650mg', dosage: '650mg', frequency: 'TDS', duration: '3 days', instructions: 'After meals', prescribedQuantity: 9 },
+  ]);
+  const [selectedMultiTests, setSelectedMultiTests] = useState<string[]>(['Complete Blood Count (CBC)']);
 
   // New assignment alert & audio chime tracking
   const [newPatientAlert, setNewPatientAlert] = useState<{ token: string; name: string; priority: string; time: string } | null>(null);
@@ -140,12 +148,15 @@ export const DoctorPage: React.FC = () => {
   const waitingPatients: any[] = doctorQueueData?.waitingPatients || [];
   const calledPatients: any[] = doctorQueueData?.calledPatients || [];
   const followUpPatients: any[] = doctorQueueData?.followUpPatients || [];
+  const finalReviewPatients: any[] = doctorQueueData?.finalReviewPatients || [];
   const completedPatients: any[] = doctorQueueData?.completedPatients || [];
+  const visitClinicalMap: Record<string, any> = doctorQueueData?.visitClinicalMap || {};
 
   const allActivePatients = [
     ...(activePatient ? [activePatient] : []),
-    ...calledPatients,
-    ...followUpPatients,
+    ...finalReviewPatients.filter((p) => p.id !== activePatient?.id),
+    ...calledPatients.filter((p) => p.id !== activePatient?.id),
+    ...followUpPatients.filter((p) => p.id !== activePatient?.id),
     ...waitingPatients,
   ];
 
@@ -153,10 +164,13 @@ export const DoctorPage: React.FC = () => {
   const focusedPatient = 
     (selectedPatientId ? allActivePatients.find(p => p.id === selectedPatientId) : null) ||
     activePatient ||
+    finalReviewPatients[0] ||
     calledPatients[0] ||
     followUpPatients[0] ||
     waitingPatients[0] ||
     null;
+
+  const focusedClinical = focusedPatient ? visitClinicalMap[focusedPatient.visitId] : null;
 
   // New patient real-time assignment detection
   useEffect(() => {
@@ -260,7 +274,9 @@ export const DoctorPage: React.FC = () => {
       };
 
       if (['ROUTINE_DIAGNOSTIC', 'URGENT_DIAGNOSTIC', 'STAT_DIAGNOSTIC', 'LAB'].includes(nextActionType)) {
-        payload.requestedService = labService;
+        const testsList = selectedMultiTests.length > 0 ? selectedMultiTests : [labService];
+        payload.requestedService = testsList.join(', ');
+        payload.tests = testsList;
         payload.clinicalReason = diagnosticReason;
         payload.clinicalInstructions = diagnosticInstructions;
         payload.diagnosticPriority = nextActionType === 'STAT_DIAGNOSTIC' ? 'STAT' : (nextActionType === 'URGENT_DIAGNOSTIC' ? 'URGENT' : 'ROUTINE');
@@ -279,23 +295,68 @@ export const DoctorPage: React.FC = () => {
         payload.priority = specialistUrgency;
       } else if (nextActionType === 'PHARMACY') {
         payload.prescription = prescriptionText;
+        payload.prescriptionItems = rxItems.filter((r) => r.medicationName.trim().length > 0);
+        payload.requiresFinalReview = requiresFinalReview;
+      } else if (nextActionType === 'DISCHARGE') {
+        payload.finalInstructions = clinicalNotes || 'Outpatient visit completed. Follow clinical advice.';
+        payload.followUpDate = followUpDate || undefined;
+        payload.clinicalOverrideReason = clinicalOverrideReason || undefined;
       }
 
       return api.completeConsultation(payload);
     },
     onSuccess: (res: any) => {
+      setActionError(null);
       setShowCompleteModal(false);
       setShowConfirmationSummary(false);
       setClinicalNotes('');
       setDiagnosis('');
+      setClinicalOverrideReason('');
       setSelectedPatientId(null);
       setConsultationSuccess(res.message || `Consultation finalized. Next token: ${res.nextToken || 'Issued'}`);
       queryClient.invalidateQueries({ queryKey: ['doctorQueue', selectedDoctorId] });
       queryClient.invalidateQueries({ queryKey: ['queue'] });
       queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
+      queryClient.invalidateQueries({ queryKey: ['pharmacyWorkstation'] });
+      queryClient.invalidateQueries({ queryKey: ['laboratoryWorkstation'] });
       queryClient.invalidateQueries({ queryKey: ['doctorRoster'] });
       queryClient.invalidateQueries({ queryKey: ['hospitalKPIs'] });
     },
+    onError: (err: any) => {
+      setActionError(err?.message || 'Unable to complete consultation action.');
+    },
+  });
+
+  const reviewReportMutation = useMutation({
+    mutationFn: (referralId: string) => api.reviewDiagnosticResults(referralId, currentDoctor.name),
+    onSuccess: () => {
+      setActionError(null);
+      setConsultationSuccess('Diagnostic report review formally recorded.');
+      queryClient.invalidateQueries({ queryKey: ['doctorQueue', selectedDoctorId] });
+      queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
+    },
+    onError: (err: any) => setActionError(err?.message || 'Unable to confirm report review.'),
+  });
+
+  const dischargeVisitMutation = useMutation({
+    mutationFn: (visitId: string) => api.doctorDischargeVisit(visitId, {
+      finalNotes: `${diagnosis ? `Diagnosis: ${diagnosis}. ` : ''}${clinicalNotes}`.trim(),
+      finalInstructions: clinicalNotes || 'Hospital visit completed and discharged.',
+      followUpDate: followUpDate || undefined,
+      clinicalOverrideReason: clinicalOverrideReason || undefined,
+    }),
+    onSuccess: () => {
+      setActionError(null);
+      setClinicalNotes('');
+      setDiagnosis('');
+      setClinicalOverrideReason('');
+      setSelectedPatientId(null);
+      setConsultationSuccess('Final Doctor Review completed and patient visit formally authorized for discharge.');
+      queryClient.invalidateQueries({ queryKey: ['doctorQueue', selectedDoctorId] });
+      queryClient.invalidateQueries({ queryKey: ['patientPortal'] });
+      queryClient.invalidateQueries({ queryKey: ['hospitalKPIs'] });
+    },
+    onError: (err: any) => setActionError(err?.message || 'Discharge blocked: resolve pending clinical/lab/pharmacy requirements first.'),
   });
 
   // Filtered queue view
@@ -309,6 +370,8 @@ export const DoctorPage: React.FC = () => {
         return activePatient ? [activePatient] : [];
       case 'FOLLOW_UP':
         return followUpPatients;
+      case 'FINAL_REVIEW':
+        return finalReviewPatients;
       case 'COMPLETED':
         return completedPatients;
       case 'ALL':
@@ -463,10 +526,10 @@ export const DoctorPage: React.FC = () => {
           icon={RotateCcw}
         />
         <MetricCard
-          title="Urgent & Priority"
-          value={String(metrics.urgentCount)}
-          subtext="High-acuity triage"
-          icon={ShieldAlert}
+          title="Final Review"
+          value={String(finalReviewPatients.length)}
+          subtext="Post-pharmacy check"
+          icon={CheckCircle}
         />
         <MetricCard
           title="Completed Today"
@@ -481,6 +544,14 @@ export const DoctorPage: React.FC = () => {
           icon={Activity}
         />
       </div>
+
+      {/* Error Notification Banner */}
+      {actionError && (
+        <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl text-xs text-red-900 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold underline">Dismiss</button>
+        </div>
+      )}
 
       {/* Success Notification Banner */}
       {consultationSuccess && (
@@ -600,13 +671,25 @@ export const DoctorPage: React.FC = () => {
                   )}
 
                   {focusedPatient.status === 'IN_SERVICE' && (
-                    <button
-                      onClick={() => setShowCompleteModal(true)}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Complete Consultation & Authorize Next Action →</span>
-                    </button>
+                    <>
+                      <button
+                        onClick={() => setShowCompleteModal(true)}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Complete Consultation & Authorize Next Action →</span>
+                      </button>
+                      {(focusedPatient.consultationRound >= 2 || focusedClinical?.prescriptions?.length > 0) && (
+                        <button
+                          onClick={() => dischargeVisitMutation.mutate(focusedPatient.visitId)}
+                          disabled={dischargeVisitMutation.isPending}
+                          className="px-4 py-2 bg-clinical-navy hover:bg-slate-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+                        >
+                          <CheckCircle className="w-4 h-4" />
+                          <span>{dischargeVisitMutation.isPending ? 'Authorizing...' : 'Complete Final Review & Discharge Patient'}</span>
+                        </button>
+                      )}
+                    </>
                   )}
 
                   {focusedPatient.status !== 'IN_SERVICE' && focusedPatient.status !== 'COMPLETED' && (
@@ -651,7 +734,7 @@ export const DoctorPage: React.FC = () => {
 
                   <div>
                     <label className="block text-xs font-semibold text-clinical-navy mb-1">
-                      Physician Clinical Notes & Observations
+                      Physician Clinical Notes & Final Instructions
                     </label>
                     <textarea
                       rows={3}
@@ -662,6 +745,91 @@ export const DoctorPage: React.FC = () => {
                     />
                   </div>
                 </div>
+
+                {/* Integrated Diagnostic Reports, Prescription Dispensing & Timeline Inspector */}
+                {focusedClinical && (
+                  <div className="space-y-3 pt-2 border-t border-slate-200 text-xs">
+                    {focusedClinical.diagnosticReferrals?.length > 0 && (
+                      <div className="p-3 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2">
+                        <span className="font-bold text-clinical-navy uppercase text-[11px] block">
+                          Diagnostic Reports & Orders ({focusedClinical.diagnosticReferrals.length})
+                        </span>
+                        {focusedClinical.diagnosticReferrals.map((ref: any) => (
+                          <div key={ref.id} className="bg-white p-2.5 rounded-lg border border-teal-100 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-clinical-navy">{ref.requestedService}</span>
+                              <div className="flex items-center gap-1.5">
+                                <StatusBadge status={ref.status} size="sm" />
+                                {ref.status === 'RESULTS_READY' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => reviewReportMutation.mutate(ref.id)}
+                                    className="px-2 py-0.5 bg-clinical-blue text-white rounded text-[10px] font-bold hover:bg-blue-700"
+                                  >
+                                    Confirm Report Review
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {ref.resultsSummary && (
+                              <p className="text-[11px] text-emerald-900 bg-emerald-50 px-2 py-1 rounded">{ref.resultsSummary}</p>
+                            )}
+                            {(ref.testOrders || []).map((ord: any) => (
+                              <div key={ord.id} className="flex items-center justify-between text-[11px] text-slate-600 pl-2 border-l-2 border-teal-300">
+                                <span>{ord.testName}: <strong>{ord.resultValue ? `${ord.resultValue} ${ord.unit || ''}` : ord.status}</strong></span>
+                                {ord.reportDownloadUrl && (
+                                  <a href={ord.reportDownloadUrl} target="_blank" rel="noreferrer" className="text-clinical-blue font-bold underline">
+                                    View Report
+                                  </a>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {focusedClinical.prescriptions?.length > 0 && (
+                      <div className="p-3 rounded-xl bg-purple-50/50 border border-purple-200 space-y-2">
+                        <span className="font-bold text-clinical-navy uppercase text-[11px] block">
+                          Authorized Prescriptions & Pharmacy Dispensing Status
+                        </span>
+                        {focusedClinical.prescriptions.map((rx: any) => (
+                          <div key={rx.id} className="bg-white p-2.5 rounded-lg border border-purple-100 space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-clinical-navy">Rx {rx.token || rx.id}</span>
+                              <StatusBadge status={rx.status} size="sm" />
+                            </div>
+                            {(rx.items || []).map((it: any) => (
+                              <div key={it.id} className="flex items-center justify-between text-[11px]">
+                                <span>{it.medicationName} ({it.dosage})</span>
+                                <span className={`font-bold ${it.status === 'UNAVAILABLE' ? 'text-red-700' : 'text-clinical-teal'}`}>
+                                  {it.dispensedQuantity}/{it.prescribedQuantity} • {it.status}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {focusedClinical.dischargeBlockers?.length > 0 && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 space-y-1.5">
+                        <span className="font-bold text-[11px] uppercase block">Pending Clinical Actions Before Discharge:</span>
+                        {focusedClinical.dischargeBlockers.map((b: any, i: number) => (
+                          <div key={i} className="text-[11px]">• {b.message}</div>
+                        ))}
+                        <input
+                          type="text"
+                          value={clinicalOverrideReason}
+                          onChange={(e) => setClinicalOverrideReason(e.target.value)}
+                          placeholder="Optional documented clinical exception reason if medically overriding blockers..."
+                          className="w-full p-1.5 mt-1 border border-amber-300 rounded bg-white text-[11px]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="py-20 text-center text-slate-400 space-y-3">
@@ -711,7 +879,8 @@ export const DoctorPage: React.FC = () => {
               { id: 'ALL', label: 'All', count: allActivePatients.length },
               { id: 'WAITING', label: 'Waiting', count: waitingPatients.length },
               { id: 'CALLED', label: 'Called', count: calledPatients.length },
-              { id: 'FOLLOW_UP', label: 'Follow-Up', count: followUpPatients.length, badge: followUpPatients.length > 0 },
+              { id: 'FOLLOW_UP', label: 'Reports Ready', count: followUpPatients.length, badge: followUpPatients.length > 0 },
+              { id: 'FINAL_REVIEW', label: 'Final Review', count: finalReviewPatients.length, badge: finalReviewPatients.length > 0 },
               { id: 'COMPLETED', label: 'Done', count: completedPatients.length },
             ].map((tab) => (
               <button
@@ -901,34 +1070,49 @@ export const DoctorPage: React.FC = () => {
 
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Requested Diagnostic Test / Service *
+                        Select Multiple Diagnostic Tests / Panels *
                       </label>
                       <input
                         type="text"
-                        value={labService}
-                        onChange={(e) => setLabService(e.target.value)}
-                        placeholder="e.g. Cardiac Troponin-I STAT, ABG & Electrolytes"
+                        value={selectedMultiTests.join(', ')}
+                        onChange={(e) => {
+                          setLabService(e.target.value);
+                          setSelectedMultiTests(e.target.value.split(',').map((s) => s.trim()).filter(Boolean));
+                        }}
+                        placeholder="e.g. Complete Blood Count (CBC), Random Blood Glucose"
                         className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
                         required
                       />
                       <div className="flex flex-wrap gap-1 mt-1.5">
                         {[
+                          'Complete Blood Count (CBC)',
+                          'Random Blood Glucose',
                           'Cardiac Troponin-I (STAT)',
                           'Arterial Blood Gas & Lytes (STAT)',
-                          'Complete Blood Count & Dengue NS1',
+                          'Dengue NS1 Serology',
                           'Renal Function & Creatinine',
                           'Liver Function Panel',
                           'Chest X-Ray (Imaging)',
-                        ].map((test) => (
-                          <button
-                            key={test}
-                            type="button"
-                            onClick={() => setLabService(test)}
-                            className="text-[10px] px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded transition-colors"
-                          >
-                            + {test}
-                          </button>
-                        ))}
+                        ].map((test) => {
+                          const active = selectedMultiTests.includes(test);
+                          return (
+                            <button
+                              key={test}
+                              type="button"
+                              onClick={() => {
+                                setLabService(test);
+                                setSelectedMultiTests((prev) =>
+                                  prev.includes(test) ? prev.filter((x) => x !== test) : [...prev, test]
+                                );
+                              }}
+                              className={`text-[10px] px-2 py-0.5 rounded transition-colors ${
+                                active ? 'bg-clinical-blue text-white font-bold' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {active ? '✓ ' : '+ '}{test}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1098,26 +1282,93 @@ export const DoctorPage: React.FC = () => {
                 )}
 
                 {nextActionType === 'PHARMACY' && (
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-                    <label className="block font-semibold text-slate-700">
-                      Prescription & Dispensing Directives *
-                    </label>
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-800">
+                        Structured Medication Prescription *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setRxItems([...rxItems, { medicationName: '', dosage: '500mg', frequency: 'BID', duration: '5 days', instructions: 'After food', prescribedQuantity: 10 }])}
+                        className="px-2 py-1 bg-clinical-blue text-white rounded text-[10px] font-bold"
+                      >
+                        + Add Medication
+                      </button>
+                    </div>
+                    {rxItems.map((item, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1.5 bg-white p-2 rounded border border-slate-200">
+                        <input
+                          type="text"
+                          value={item.medicationName}
+                          onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, medicationName: e.target.value } : r))}
+                          placeholder="Medication name"
+                          className="col-span-5 p-1.5 border rounded text-[11px]"
+                        />
+                        <input
+                          type="text"
+                          value={item.dosage}
+                          onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, dosage: e.target.value } : r))}
+                          placeholder="Dosage"
+                          className="col-span-2 p-1.5 border rounded text-[11px]"
+                        />
+                        <input
+                          type="text"
+                          value={item.frequency}
+                          onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, frequency: e.target.value } : r))}
+                          placeholder="Freq"
+                          className="col-span-2 p-1.5 border rounded text-[11px]"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          value={item.prescribedQuantity}
+                          onChange={(e) => setRxItems(rxItems.map((r, i) => i === idx ? { ...r, prescribedQuantity: Number(e.target.value) } : r))}
+                          placeholder="Qty"
+                          className="col-span-2 p-1.5 border rounded text-[11px]"
+                        />
+                        {rxItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setRxItems(rxItems.filter((_, i) => i !== idx))}
+                            className="col-span-1 text-red-600 font-bold"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    ))}
                     <textarea
-                      rows={3}
+                      rows={2}
                       value={prescriptionText}
                       onChange={(e) => setPrescriptionText(e.target.value)}
-                      className="w-full p-2 bg-white border border-slate-300 rounded-lg"
-                      placeholder="Medication, dosage, duration, and instructions..."
+                      className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
+                      placeholder="General prescription directives..."
                     />
+                    <label className="flex items-center gap-2 text-xs text-slate-700 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={requiresFinalReview}
+                        onChange={(e) => setRequiresFinalReview(e.target.checked)}
+                        className="rounded text-clinical-blue"
+                      />
+                      <span>Require patient to return to my Final Review queue after pharmacy dispensing</span>
+                    </label>
                   </div>
                 )}
 
                 {nextActionType === 'DISCHARGE' && (
-                  <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200 text-emerald-800 text-xs">
-                    <p className="font-semibold">Patient Outpatient Visit Completion</p>
-                    <p className="mt-1 text-[11px] text-emerald-700">
-                      Confirming this action marks the visit as fully completed. The patient will be cleared for outpatient exit.
+                  <div className="p-3.5 bg-emerald-50/60 rounded-xl border border-emerald-200 text-emerald-800 text-xs space-y-2">
+                    <p className="font-semibold">Doctor-Authorized Discharge & Visit Completion</p>
+                    <p className="text-[11px] text-emerald-700">
+                      Backend validates that no unresolved diagnostics, unreviewed reports, or pending pharmacy prescriptions remain before completing this hospital visit.
                     </p>
+                    <input
+                      type="text"
+                      value={followUpDate}
+                      onChange={(e) => setFollowUpDate(e.target.value)}
+                      placeholder="Optional follow-up schedule (e.g. Review after 7 days)"
+                      className="w-full p-2 bg-white border border-emerald-300 rounded text-xs text-slate-800"
+                    />
                   </div>
                 )}
 

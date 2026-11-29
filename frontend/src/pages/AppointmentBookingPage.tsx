@@ -26,7 +26,7 @@ export const AppointmentBookingPage: React.FC = () => {
   const [patientGender, setPatientGender] = useState('MALE');
   const [departmentId, setDepartmentId] = useState('DEP-GM');
   const [doctorId, setDoctorId] = useState('DOC-001');
-  const [appointmentDate, setAppointmentDate] = useState('2026-11-29');
+  const [appointmentDate, setAppointmentDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [selectedSlot, setSelectedSlot] = useState('10:00 AM');
   const [symptoms, setSymptoms] = useState('Persistent fatigue, dry cough, and routine blood pressure review');
   const [bookingSuccess, setBookingSuccess] = useState<any | null>(null);
@@ -299,6 +299,12 @@ export const AppointmentBookingPage: React.FC = () => {
                   className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-slate-50"
                 />
               </div>
+
+              {bookMutation.isError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 font-medium">
+                  {(bookMutation.error as any)?.message || 'Unable to book this appointment slot. Please choose another slot.'}
+                </div>
+              )}
 
               <button
                 type="submit"
