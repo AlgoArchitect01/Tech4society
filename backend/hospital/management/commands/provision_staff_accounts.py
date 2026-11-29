@@ -42,6 +42,7 @@ class Command(BaseCommand):
         reset_passwords = options['reset_passwords']
         output_file = options['output']
         no_handover = options['no_handover']
+        env_default_pass = os.environ.get('DEFAULT_STAFF_PASSWORD')
 
         self.stdout.write(self.style.NOTICE("Initializing FlowCare individual staff & doctor account provisioning..."))
 
@@ -181,7 +182,11 @@ class Command(BaseCommand):
                     is_staff=(sdef['role'] == 'ADMINISTRATOR'),
                     is_superuser=(sdef['role'] == 'ADMINISTRATOR')
                 )
-                password_generated = generate_secure_password()
+                password_generated = env_default_pass or generate_secure_password()
+                user.set_password(password_generated)
+                user.save()
+            elif env_default_pass:
+                password_generated = env_default_pass
                 user.set_password(password_generated)
                 user.save()
             elif reset_passwords:
@@ -235,7 +240,11 @@ class Command(BaseCommand):
                     is_active=True,
                     is_staff=False
                 )
-                password_generated = generate_secure_password()
+                password_generated = env_default_pass or generate_secure_password()
+                user.set_password(password_generated)
+                user.save()
+            elif env_default_pass:
+                password_generated = env_default_pass
                 user.set_password(password_generated)
                 user.save()
             elif reset_passwords:
