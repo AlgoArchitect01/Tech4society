@@ -18,15 +18,37 @@ import { LaboratoryPage } from './pages/LaboratoryPage';
 import { PharmacyPage } from './pages/PharmacyPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 
+// Resilient chunk loader that transparently recovers from stale deployment chunk hashes on refresh
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      try { sessionStorage.removeItem('flowcare_chunk_retry_' + window.location.pathname); } catch {}
+      return mod;
+    } catch (error) {
+      console.warn('Chunk dynamic import failed, attempting single asset reload:', error);
+      const retryKey = 'flowcare_chunk_retry_' + window.location.pathname;
+      const retried = sessionStorage.getItem(retryKey);
+      if (!retried) {
+        sessionStorage.setItem(retryKey, 'true');
+        window.location.reload();
+      }
+      throw error;
+    }
+  });
+}
+
 // Route-level code splitting: heavy visualization, simulation and auxiliary views loaded on demand
-const DigitalTwinPage = lazy(() => import('./pages/DigitalTwinPage').then(m => ({ default: m.DigitalTwinPage })));
-const SimulationPage = lazy(() => import('./pages/SimulationPage').then(m => ({ default: m.SimulationPage })));
-const ResourcesPage = lazy(() => import('./pages/ResourcesPage').then(m => ({ default: m.ResourcesPage })));
-const RecommendationsPage = lazy(() => import('./pages/RecommendationsPage').then(m => ({ default: m.RecommendationsPage })));
-const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
-const PublicQueueDisplayPage = lazy(() => import('./pages/PublicQueueDisplayPage').then(m => ({ default: m.PublicQueueDisplayPage })));
-const AppointmentBookingPage = lazy(() => import('./pages/AppointmentBookingPage').then(m => ({ default: m.AppointmentBookingPage })));
-const CaregiverPortalPage = lazy(() => import('./pages/CaregiverPortalPage').then(m => ({ default: m.CaregiverPortalPage })));
+const DigitalTwinPage = lazyWithRetry(() => import('./pages/DigitalTwinPage').then(m => ({ default: m.DigitalTwinPage })));
+const SimulationPage = lazyWithRetry(() => import('./pages/SimulationPage').then(m => ({ default: m.SimulationPage })));
+const ResourcesPage = lazyWithRetry(() => import('./pages/ResourcesPage').then(m => ({ default: m.ResourcesPage })));
+const RecommendationsPage = lazyWithRetry(() => import('./pages/RecommendationsPage').then(m => ({ default: m.RecommendationsPage })));
+const AnalyticsPage = lazyWithRetry(() => import('./pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
+const PublicQueueDisplayPage = lazyWithRetry(() => import('./pages/PublicQueueDisplayPage').then(m => ({ default: m.PublicQueueDisplayPage })));
+const AppointmentBookingPage = lazyWithRetry(() => import('./pages/AppointmentBookingPage').then(m => ({ default: m.AppointmentBookingPage })));
+const CaregiverPortalPage = lazyWithRetry(() => import('./pages/CaregiverPortalPage').then(m => ({ default: m.CaregiverPortalPage })));
 
 const RouteLoadingFallback: React.FC = () => (
   <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">

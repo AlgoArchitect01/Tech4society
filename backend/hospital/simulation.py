@@ -72,6 +72,15 @@ def run_discrete_event_simulation(
         'remaining_queue': max(0, waiting_patients - completed_patients),
         'resource_utilization_percent': utilization,
         'queue_over_time': sampled_curve,
+        # CamelCase interoperability aliases
+        'activeCounters': active_counters,
+        'queueClearanceMinutes': clearance_time,
+        'avgWaitTimeMinutes': avg_wait,
+        'maxWaitTimeMinutes': max_wait,
+        'patientsServed': completed_patients,
+        'remainingQueue': max(0, waiting_patients - completed_patients),
+        'resourceUtilizationPercent': utilization,
+        'queueOverTime': sampled_curve,
     }
 
 
@@ -125,5 +134,13 @@ def evaluate_capacity_scenarios(
         'proposed_scenarios': proposed_scenarios,
         'recommended_counters': 3,
         'estimated_wait_reduction_percent': wait_reduction,
-        'is_feasible_with_current_staff': True
+        'is_feasible_with_current_staff': True,
+        # CamelCase interoperability aliases
+        'departmentId': department_id,
+        'departmentName': 'Diagnostic Laboratory' if department_id == 'DEP-LAB' else 'General Medicine',
+        'proposedScenarios': proposed_scenarios,
+        'recommendedCounters': 3,
+        'estimatedWaitReductionPercent': wait_reduction,
+        'isFeasibleWithCurrentStaff': True,
+        'executedAt': '2026-11-29T00:00:00Z',
     }

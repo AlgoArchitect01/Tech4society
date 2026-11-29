@@ -235,7 +235,7 @@ export const SimulationPage: React.FC = () => {
             <div>
               <span className="text-[11px] text-clinical-secondary block">Queue Clearance Time</span>
               <span className="text-3xl font-extrabold text-clinical-critical font-mono">
-                {simResult?.baseline.queueClearanceMinutes || 300} min
+                {simResult?.baseline?.queueClearanceMinutes || 300} min
               </span>
               <span className="text-[11px] text-clinical-secondary block mt-0.5">5.0 hours to clear queue</span>
             </div>
@@ -243,11 +243,11 @@ export const SimulationPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
               <div>
                 <span className="text-clinical-secondary block">Avg Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.baseline.avgWaitTimeMinutes || 145} min</span>
+                <span className="font-bold text-clinical-navy">{simResult?.baseline?.avgWaitTimeMinutes || 145} min</span>
               </div>
               <div>
                 <span className="text-clinical-secondary block">Max Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.baseline.maxWaitTimeMinutes || 290} min</span>
+                <span className="font-bold text-clinical-navy">{simResult?.baseline?.maxWaitTimeMinutes || 290} min</span>
               </div>
             </div>
           </div>
@@ -269,7 +269,7 @@ export const SimulationPage: React.FC = () => {
             <div>
               <span className="text-[11px] text-clinical-secondary block">Queue Clearance Time</span>
               <span className="text-3xl font-extrabold text-clinical-blue font-mono">
-                {simResult?.proposedScenarios[0]?.queueClearanceMinutes || 150} min
+                {simResult?.proposedScenarios?.[0]?.queueClearanceMinutes || 150} min
               </span>
               <span className="text-[11px] text-clinical-secondary block mt-0.5">2.5 hours to clear queue</span>
             </div>
@@ -277,11 +277,11 @@ export const SimulationPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
               <div>
                 <span className="text-clinical-secondary block">Avg Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios[0]?.avgWaitTimeMinutes || 70} min</span>
+                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[0]?.avgWaitTimeMinutes || 70} min</span>
               </div>
               <div>
                 <span className="text-clinical-secondary block">Max Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios[0]?.maxWaitTimeMinutes || 140} min</span>
+                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[0]?.maxWaitTimeMinutes || 140} min</span>
               </div>
             </div>
           </div>
@@ -304,7 +304,7 @@ export const SimulationPage: React.FC = () => {
             <div>
               <span className="text-[11px] text-clinical-secondary block">Queue Clearance Time</span>
               <span className="text-3xl font-extrabold text-clinical-normal font-mono">
-                {simResult?.proposedScenarios[1]?.queueClearanceMinutes || 100} min
+                {simResult?.proposedScenarios?.[1]?.queueClearanceMinutes || 100} min
               </span>
               <span className="text-[11px] text-clinical-normal font-semibold block mt-0.5">
                 Clearance in 1 hour 40 minutes!
@@ -314,11 +314,11 @@ export const SimulationPage: React.FC = () => {
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
               <div>
                 <span className="text-clinical-secondary block">Avg Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios[1]?.avgWaitTimeMinutes || 45} min</span>
+                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[1]?.avgWaitTimeMinutes || 45} min</span>
               </div>
               <div>
                 <span className="text-clinical-secondary block">Max Wait:</span>
-                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios[1]?.maxWaitTimeMinutes || 90} min</span>
+                <span className="font-bold text-clinical-navy">{simResult?.proposedScenarios?.[1]?.maxWaitTimeMinutes || 90} min</span>
               </div>
             </div>
           </div>

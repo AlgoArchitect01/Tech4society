@@ -149,7 +149,36 @@ export class RealFlowCareApi implements FlowCareApiService {
 
   async runSimulation(input: SimulationInput): Promise<SimulationResult> {
     const res = await apiClient.post('/simulations/run/', input);
-    return res.data;
+    const data = res.data;
+    const mapScenario = (s: any) => ({
+      scenarioName: s?.scenarioName ?? s?.scenario_name ?? 'Scenario',
+      activeCounters: s?.activeCounters ?? s?.active_counters ?? 1,
+      queueClearanceMinutes: s?.queueClearanceMinutes ?? s?.queue_clearance_minutes ?? 0,
+      avgWaitTimeMinutes: s?.avgWaitTimeMinutes ?? s?.avg_wait_time_minutes ?? 0,
+      maxWaitTimeMinutes: s?.maxWaitTimeMinutes ?? s?.max_wait_time_minutes ?? 0,
+      patientsServed: s?.patientsServed ?? s?.patients_served ?? 0,
+      remainingQueue: s?.remainingQueue ?? s?.remaining_queue ?? 0,
+      resourceUtilizationPercent: s?.resourceUtilizationPercent ?? s?.resource_utilization_percent ?? 0,
+      queueOverTime: (s?.queueOverTime ?? s?.queue_over_time ?? []).map((q: any) => ({
+        minute: q?.minute ?? 0,
+        queueLength: q?.queueLength ?? q?.queue_length ?? 0,
+      })),
+    });
+
+    return {
+      id: data?.id || `SIM-${Date.now()}`,
+      departmentId: data?.departmentId ?? data?.department_id ?? input.departmentId,
+      departmentName: data?.departmentName ?? data?.department_name ?? 'Diagnostic Laboratory',
+      executedAt: data?.executedAt ?? new Date().toISOString(),
+      baseline: mapScenario(data?.baseline),
+      proposedScenarios: Array.isArray(data?.proposedScenarios ?? data?.proposed_scenarios)
+        ? (data?.proposedScenarios ?? data?.proposed_scenarios).map(mapScenario)
+        : [],
+      recommendedCounters: data?.recommendedCounters ?? data?.recommended_counters ?? 3,
+      estimatedWaitReductionPercent: data?.estimatedWaitReductionPercent ?? data?.estimated_wait_reduction_percent ?? 66.7,
+      isFeasibleWithCurrentStaff: data?.isFeasibleWithCurrentStaff ?? data?.is_feasible_with_current_staff ?? true,
+      infeasibilityReason: data?.infeasibilityReason,
+    };
   }
 
   async getRecommendations(): Promise<Recommendation[]> {

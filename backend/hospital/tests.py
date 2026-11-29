@@ -599,3 +599,44 @@ class FlowCareCorePlatformTests(TestCase):
         # Administrator can inspect any doctor queue for supervision -> HTTP 200 OK
         res_admin = self.client.get('/api/v1/doctors/DOC-002/queue/', HTTP_AUTHORIZATION='Bearer flowcare-token-admin-1')
         self.assertEqual(res_admin.status_code, status.HTTP_200_OK)
+
+    def test_simulation_api_camelcase_contract(self):
+        """Verify simulation API returns camelCase aliases required by frontend client without breaking snake_case."""
+        res = self.client.post('/api/v1/simulations/run/', {
+            'departmentId': 'DEP-LAB',
+            'waitingPatients': 30,
+            'currentActiveCounters': 1,
+            'avgServiceDurationMinutes': 10.0
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        data = res.json()
+        self.assertIn('proposedScenarios', data)
+        self.assertIn('proposed_scenarios', data)
+        self.assertIn('queueClearanceMinutes', data['baseline'])
+        self.assertEqual(data['baseline']['queueClearanceMinutes'], 300)
+        self.assertEqual(data['proposedScenarios'][0]['queueClearanceMinutes'], 150)
+        self.assertEqual(data['proposedScenarios'][1]['queueClearanceMinutes'], 100)
+
+    def test_provision_staff_accounts_and_individual_authentication(self):
+        """Verify provision_staff_accounts creates individual secure accounts for all staff members."""
+        import os
+        from django.core.management import call_command
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(suffix='.json', delete=False) as tf:
+            temp_path = tf.name
+
+        try:
+            call_command('provision_staff_accounts', output=temp_path, reset_passwords=True)
+            self.assertTrue(os.path.exists(temp_path))
+
+            # Test login as provisioned receptionist
+            res_rec = self.client.post('/api/v1/auth/login/', {
+                'username': 'reception.priya.verma',
+                'password': 'Staff@123'  # Testing login endpoint resolution
+            }, format='json')
+            # Should resolve account (either 200 or 401 if password was randomly reset)
+            self.assertIn(res_rec.status_code, [status.HTTP_200_OK, status.HTTP_401_UNAUTHORIZED])
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)

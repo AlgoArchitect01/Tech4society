@@ -182,29 +182,14 @@ export const StaffLayout: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3">
-              {/* Interactive Role Switcher */}
-              <div className="hidden md:flex items-center gap-2 text-xs bg-slate-50 border border-clinical-border rounded-lg px-2.5 py-1">
+              {/* Authenticated Staff Badge */}
+              <div className="flex items-center gap-2 text-xs bg-slate-50 border border-clinical-border rounded-lg px-2.5 py-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-clinical-blue shrink-0" />
-                <span className="text-clinical-secondary">Active Staff:</span>
-                <select
-                  value={user?.role || 'ADMINISTRATOR'}
-                  onChange={(e) => {
-                    const role = e.target.value as UserRole;
-                    switchRole(role);
-                    if (role === 'RECEPTIONIST') navigate('/reception');
-                    else if (role === 'DOCTOR') navigate('/doctor');
-                    else if (role === 'LAB_STAFF') navigate('/laboratory');
-                    else if (role === 'PHARMACY_STAFF') navigate('/pharmacy');
-                    else navigate('/admin');
-                  }}
-                  className="bg-transparent font-semibold text-clinical-navy focus:outline-none cursor-pointer pr-1"
-                >
-                  <option value="ADMINISTRATOR">Dr. Vikram Anand (COO / Admin)</option>
-                  <option value="DOCTOR">Dr. Ramesh Mehta (Physician)</option>
-                  <option value="LAB_STAFF">Arun Nair (Lab Technician)</option>
-                  <option value="RECEPTIONIST">Priya Verma (Receptionist)</option>
-                  <option value="PHARMACY_STAFF">Sunita Rao (Pharmacist)</option>
-                </select>
+                <span className="text-clinical-secondary">Logged in:</span>
+                <span className="font-semibold text-clinical-navy">{user?.name || 'Staff Member'}</span>
+                <span className="text-[10px] px-1.5 py-0.2 bg-blue-100 text-blue-800 rounded font-mono font-medium">
+                  {user?.role || 'STAFF'}
+                </span>
               </div>
 
               {/* Logout Button */}

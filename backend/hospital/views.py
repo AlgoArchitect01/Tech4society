@@ -150,7 +150,20 @@ def auth_login(request):
             'qualifications': doc.qualifications_summary,
         }
         token = f"flowcare-token-doc-{doc.id.lower()}"
-    # 2. Receptionist
+    # 2. Staff Profile (Dynamic RBAC for Reception, Lab, Pharmacy, Support)
+    elif hasattr(user, 'staff_profile') and user.staff_profile:
+        staff = user.staff_profile
+        user_data = {
+            'id': str(user.id),
+            'staffId': staff.id,
+            'name': staff.name,
+            'email': user.email or f"{user.username}@flowcare.hospital",
+            'role': staff.role,
+            'departmentId': staff.department.id if staff.department else 'SYS',
+            'departmentName': staff.department.name if staff.department else 'Hospital Operations',
+        }
+        token = f"flowcare-token-staff-{staff.id.lower()}"
+    # 3. Receptionist Fallback
     elif 'reception' in user.username.lower() or 'priya' in user.username.lower():
         user_data = {
             'id': str(user.id),
