@@ -15,6 +15,69 @@ import {
   NotificationItem,
 } from '../types';
 
+export type DoctorSortOption =
+  | 'recommended'
+  | 'lowest_wait'
+  | 'highest_wait'
+  | 'fewest_waiting'
+  | 'most_waiting'
+  | 'earliest_available'
+  | 'shortest_duration'
+  | 'name_asc'
+  | 'name_desc';
+
+export interface DoctorRosterQueryParams {
+  departmentId?: string;
+  specialization?: string;
+  dutyStatus?: string;
+  availableOnly?: boolean;
+  hasAppointmentSlots?: boolean;
+  maxWaitMinutes?: number;
+  maxWaitingPatients?: number;
+  search?: string;
+  sortBy?: DoctorSortOption;
+  priority?: string;
+}
+
+export interface DoctorRosterEntry {
+  id: string;
+  name: string;
+  departmentId: string;
+  departmentName: string;
+  departmentCode: string;
+  floor?: string;
+  roomNumber: string;
+  specialization: string;
+  isAvailable: boolean;
+  isEligible: boolean;
+  ineligibilityReason?: string | null;
+  dutyStatus: string;
+  consultationStatus?: string;
+  shiftName?: string;
+  shiftStart?: string;
+  shiftEnd?: string;
+  maxDailyPatients?: number;
+  qualificationsSummary?: string;
+  activeConsultationsCount: number;
+  waitingPatientsCount: number;
+  calledPatientsCount?: number;
+  followUpWaitingCount?: number;
+  scheduledAppointmentsCount?: number;
+  hasAppointmentSlots?: boolean;
+  nextAvailableAppointment?: string | null;
+  estimatedWaitMinutes: number | null;
+  earliestAvailableMinutes?: number | null;
+  waitEstimateStatus?: 'ESTIMATED' | 'UNAVAILABLE';
+  waitEstimateLabel?: string;
+  avgConsultationMinutes?: number;
+  isDurationFallback?: boolean;
+  currentServingToken?: string | null;
+  schedules?: any[];
+  isRecommended?: boolean;
+  recommendationRank?: number | null;
+  recommendationReason?: string | null;
+}
+
 export interface RegisterVisitPayload {
   patientId?: string;
   fullName: string;
@@ -336,7 +399,7 @@ export interface FlowCareApiService {
   updateAssistedPatientStatus(patientId: string, status: string, escortName?: string): Promise<any>;
 
   // Multi-Doctor Roster, Status, Queue & Specialist Referrals
-  getDoctorRoster(): Promise<any[]>;
+  getDoctorRoster(params?: DoctorRosterQueryParams): Promise<DoctorRosterEntry[]>;
   updateDoctorStatus(doctorId: string, dutyStatus: string): Promise<any>;
   getDoctorQueue(doctorId: string): Promise<any>;
   referSpecialist(payload: { visitId: string; targetDoctorId: string; referralNotes: string; priority?: string }): Promise<any>;

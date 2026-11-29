@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { MetricCard } from '../components/common/MetricCard';
+import { SmartDoctorSelector } from '../components/hospital/SmartDoctorSelector';
 import { 
   Stethoscope, 
   Clock, 
@@ -152,13 +153,19 @@ export const DoctorPage: React.FC = () => {
   const completedPatients: any[] = doctorQueueData?.completedPatients || [];
   const visitClinicalMap: Record<string, any> = doctorQueueData?.visitClinicalMap || {};
 
-  const allActivePatients = [
+  const rawActivePatients = [
     ...(activePatient ? [activePatient] : []),
-    ...finalReviewPatients.filter((p) => p.id !== activePatient?.id),
-    ...calledPatients.filter((p) => p.id !== activePatient?.id),
-    ...followUpPatients.filter((p) => p.id !== activePatient?.id),
+    ...finalReviewPatients,
+    ...calledPatients,
+    ...followUpPatients,
     ...waitingPatients,
   ];
+  const seenQueueIds = new Set<string>();
+  const allActivePatients = rawActivePatients.filter((p) => {
+    if (!p?.id || seenQueueIds.has(p.id)) return false;
+    seenQueueIds.add(p.id);
+    return true;
+  });
 
   // Resolve currently focused patient in workspace
   const focusedPatient = 
@@ -1234,24 +1241,14 @@ export const DoctorPage: React.FC = () => {
 
                 {nextActionType === 'SPECIALIST' && (
                   <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Select Specialist Doctor ({doctorRoster.length - 1} eligible specialists) *
-                      </label>
-                      <select
-                        value={targetSpecialistId}
-                        onChange={(e) => setTargetSpecialistId(e.target.value)}
-                        className="w-full p-2 bg-white border border-slate-300 rounded-lg font-medium"
-                      >
-                        {doctorRoster
-                          .filter((d: any) => d.id !== selectedDoctorId)
-                          .map((d: any) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name} — {d.specialization} ({d.roomNumber}, {d.floor}) [{d.dutyStatus}]
-                            </option>
-                          ))}
-                      </select>
-                    </div>
+                    <SmartDoctorSelector
+                      mode="specialist"
+                      excludeDoctorId={selectedDoctorId}
+                      priority={specialistUrgency}
+                      selectedDoctorId={targetSpecialistId}
+                      onSelectDoctor={(doc) => setTargetSpecialistId(doc.id)}
+                      title="Select Eligible Specialist Physician"
+                    />
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         Referral Urgency

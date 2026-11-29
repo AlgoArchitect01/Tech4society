@@ -158,7 +158,7 @@ DATABASES = {
     }
 }
 
-# Production PostgreSQL support via DATABASE_URL
+# Production PostgreSQL support via DATABASE_URL (fail loudly; never silently fall back to SQLite)
 database_url = os.environ.get('DATABASE_URL')
 if database_url:
     try:
@@ -168,8 +168,8 @@ if database_url:
             conn_max_age=600,
             conn_health_checks=True,
         )
-    except Exception as e:
-        pass
+    except Exception as exc:
+        raise RuntimeError(f"Failed to configure production database from DATABASE_URL: {exc}") from exc
 
 
 # Password validation

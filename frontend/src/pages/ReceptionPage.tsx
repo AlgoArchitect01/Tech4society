@@ -8,6 +8,7 @@ import { StatusBadge } from '../components/common/StatusBadge';
 import { MetricCard } from '../components/common/MetricCard';
 import { DepartmentSymbol } from '../components/common/DepartmentSymbol';
 import { PhysicalQueueTicketModal } from '../components/hospital/PhysicalQueueTicketModal';
+import { SmartDoctorSelector } from '../components/hospital/SmartDoctorSelector';
 import { 
   UserPlus, 
   Users, 
@@ -203,10 +204,6 @@ export const ReceptionPage: React.FC = () => {
     }
     setActiveTab('REGISTER');
   };
-
-  const filteredDoctors = doctorRoster.filter(
-    (d: any) => !watchDepartmentId || d.departmentId === watchDepartmentId || watchDepartmentId === 'DEP-GM'
-  );
 
   return (
     <div className="space-y-6">
@@ -545,51 +542,16 @@ export const ReceptionPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Doctor Roster & Workstation Selector */}
+              {/* Smart Doctor Selection & Workload-Based Recommendation */}
               <div>
-                <label className="block text-xs font-bold text-clinical-navy mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Stethoscope className="w-3.5 h-3.5 text-clinical-blue" />
-                    <span>Doctor Assignment ({filteredDoctors.length} available)</span>
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-normal">
-                    Shows live wait & duty status
-                  </span>
-                </label>
-                
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1 border border-slate-200 rounded-xl bg-slate-50/40">
-                  {filteredDoctors.map((doc: any) => {
-                    const isSelected = watchAssignedDoctorId === doc.id;
-                    const isAvail = doc.dutyStatus === 'AVAILABLE';
-                    return (
-                      <div
-                        key={doc.id}
-                        onClick={() => setValue('assignedDoctorId', doc.id)}
-                        className={`p-2.5 rounded-lg border text-left cursor-pointer transition-all ${
-                          isSelected
-                            ? 'bg-blue-50 border-clinical-blue shadow-sm'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-clinical-navy">{doc.name}</span>
-                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                            isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                          }`}>
-                            {doc.dutyStatus}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-600 mt-0.5">
-                          {doc.specialization} • {doc.roomNumber}
-                        </div>
-                        <div className="text-[10px] text-slate-500 mt-1 flex items-center justify-between">
-                          <span>Queue: {doc.waitingPatientsCount || 0} waiting</span>
-                          <span className="font-semibold text-clinical-teal">~{(doc.waitingPatientsCount || 0) * 8 + 8}m wait</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <SmartDoctorSelector
+                  mode="selection"
+                  departmentId={watchDepartmentId}
+                  priority={watchPriority}
+                  selectedDoctorId={watchAssignedDoctorId}
+                  onSelectDoctor={(doc) => setValue('assignedDoctorId', doc.id, { shouldDirty: true })}
+                  title="Doctor Assignment & Workload Recommendation"
+                />
               </div>
 
               <div>

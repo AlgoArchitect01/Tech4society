@@ -1293,6 +1293,105 @@ class FlowCareCorePlatformTests(TestCase):
         }, format='json', **self.doc_gm_headers)
         self.assertEqual(dc_override.status_code, 200)
 
+    def test_smart_doctor_sorting_filtering_recommendation_and_eligibility_guard(self):
+        """Verify smart doctor roster sorting, multi-filtering, wait-time recommendation, and backend eligibility revalidation."""
+        # Create second GM doctor (DOC-GM-2) with shorter avg consult duration (5 min)
+        doc_gm2 = Doctor.objects.create(
+            id='DOC-GM-2',
+            name='Dr. Aarav Kulkarni',
+            department=self.dept_gm,
+            room_number='Room 104',
+            specialization='Internal Medicine',
+            is_available=True,
+            duty_status='AVAILABLE',
+        )
+        # Create an OFF_DUTY doctor in GM
+        doc_off = Doctor.objects.create(
+            id='DOC-GM-OFF',
+            name='Dr. Zoya Khan',
+            department=self.dept_gm,
+            room_number='Room 105',
+            specialization='Internal Medicine',
+            is_available=False,
+            duty_status='OFF_DUTY',
+        )
+        # Seed historical consultation durations: DOC-001 = 25 min avg, DOC-GM-2 = 5 min avg
+        now = timezone.now()
+        pt_hist = Patient.objects.create(id='PT-HIST-1', full_name='Hist Patient', age=40, gender='MALE')
+        v_hist1 = Visit.objects.create(id='VIS-HIST-1', patient=pt_hist, current_department=self.dept_gm, access_token='acc-hist-1', completed_at=now - timezone.timedelta(minutes=5))
+        v_hist2 = Visit.objects.create(id='VIS-HIST-2', patient=pt_hist, current_department=self.dept_gm, access_token='acc-hist-2', completed_at=now - timezone.timedelta(minutes=5))
+        for idx in range(2):
+            QueueEntry.objects.create(
+                visit=v_hist1, patient=pt_hist, token=f'H1-{idx}', department=self.dept_gm,
+                assigned_doctor=self.doc_gm, status='COMPLETED',
+                called_at=now - timezone.timedelta(minutes=30)
+            )
+            QueueEntry.objects.create(
+                visit=v_hist2, patient=pt_hist, token=f'H2-{idx}', department=self.dept_gm,
+                assigned_doctor=doc_gm2, status='COMPLETED',
+                called_at=now - timezone.timedelta(minutes=10)
+            )
+
+        # DOC-001 has 1 waiting patient (1 * 25 = 25m wait); DOC-GM-2 has 2 waiting patients (2 * 5 = 10m wait)
+        # Fewer patients (DOC-001) still has LONGER wait than DOC-GM-2!
+        v_hist = v_hist1
+        QueueEntry.objects.create(visit=v_hist, patient=pt_hist, token='W1-1', department=self.dept_gm, assigned_doctor=self.doc_gm, status='WAITING')
+        QueueEntry.objects.create(visit=v_hist, patient=pt_hist, token='W2-1', department=self.dept_gm, assigned_doctor=doc_gm2, status='WAITING')
+        QueueEntry.objects.create(visit=v_hist, patient=pt_hist, token='W2-2', department=self.dept_gm, assigned_doctor=doc_gm2, status='WAITING')
+
+        # 1. Recommended must pick DOC-GM-2 (10m wait) over DOC-001 (25m wait), NOT DOC-GM-OFF
+        res_rec = self.client.get('/api/v1/doctors/roster/?departmentId=DEP-GM&sortBy=recommended')
+        self.assertEqual(res_rec.status_code, 200)
+        ids_rec = [d['id'] for d in res_rec.data]
+        self.assertEqual(ids_rec[0], 'DOC-GM-2')
+        self.assertTrue(res_rec.data[0]['isRecommended'])
+        self.assertIn('Recommended:', res_rec.data[0]['recommendationReason'])
+        off_entry = next(d for d in res_rec.data if d['id'] == 'DOC-GM-OFF')
+        self.assertFalse(off_entry['isEligible'])
+        self.assertIsNone(off_entry['estimatedWaitMinutes'])
+        self.assertEqual(off_entry['waitEstimateLabel'], 'Estimate unavailable')
+
+        # 2. Fewest waiting sort puts DOC-GM-OFF (0) or DOC-001 (1) before DOC-GM-2 (2)
+        res_few = self.client.get('/api/v1/doctors/roster/?departmentId=DEP-GM&availableOnly=true&sortBy=fewest_waiting')
+        self.assertEqual([d['id'] for d in res_few.data], ['DOC-001', 'DOC-GM-2'])
+
+        # 3. Name A-Z & Z-A sorting + invalid sort validation
+        res_az = self.client.get('/api/v1/doctors/roster/?departmentId=DEP-GM&sortBy=name_asc')
+        self.assertEqual(res_az.data[0]['name'], 'Dr. Aarav Kulkarni')
+        res_bad = self.client.get('/api/v1/doctors/roster/?sortBy=bogus_sort')
+        self.assertEqual(res_bad.status_code, 400)
+
+        # 4. Specialization isolation: Cardiology doctor never mixed into Internal Medicine filter
+        res_spec = self.client.get('/api/v1/doctors/roster/?specialization=Cardiology')
+        self.assertTrue(all(d['specialization'] == 'Cardiology' for d in res_spec.data))
+        self.assertFalse(any(d['id'] == 'DOC-GM-2' for d in res_spec.data))
+
+        # 5. Empty filter result
+        res_empty = self.client.get('/api/v1/doctors/roster/?search=NONEXISTENT_XYZ')
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertEqual(res_empty.data, [])
+
+        # 6. Backend eligibility revalidation blocks assigning OFF_DUTY or department-mismatched doctor
+        res_off_reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Blocked OffDuty', 'age': 30, 'gender': 'MALE',
+            'visitReason': 'Fever', 'departmentId': 'DEP-GM', 'assignedDoctorId': 'DOC-GM-OFF'
+        }, format='json', **self.rec_headers)
+        self.assertEqual(res_off_reg.status_code, 409)
+
+        res_mismatch_reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Blocked Mismatch', 'age': 30, 'gender': 'MALE',
+            'visitReason': 'Chest check', 'departmentId': 'DEP-GM', 'assignedDoctorId': 'DOC-002'
+        }, format='json', **self.rec_headers)
+        self.assertEqual(res_mismatch_reg.status_code, 409)
+
+        # 7. Valid assignment succeeds and uses calculated waiting estimate
+        res_ok_reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Valid Smart Assign', 'age': 30, 'gender': 'FEMALE',
+            'visitReason': 'Fever', 'departmentId': 'DEP-GM', 'assignedDoctorId': 'DOC-GM-2'
+        }, format='json', **self.rec_headers)
+        self.assertEqual(res_ok_reg.status_code, 201)
+        self.assertEqual(res_ok_reg.data['estimatedWaitMinutes'], 10)
+
 
 class FlowCareConcurrencyTests(TransactionTestCase):
     def setUp(self):

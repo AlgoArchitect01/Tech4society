@@ -400,6 +400,25 @@ OPENAPI_SPEC = {
                 "description": "Doctor-only endpoint enforcing premature discharge validation (or clinical override reason) before completing hospital visit.",
                 "responses": {"200": {"description": "Visit completed & discharged."}, "409": {"description": "Unresolved diagnostic/pharmacy blockers."}}
             }
+        },
+        "/doctors/roster/": {
+            "get": {
+                "summary": "Smart Doctor Roster, Filtering, Waiting-Time & Workload Recommendation",
+                "description": "Returns batched doctor workload, dynamic waiting estimates, medical eligibility, and deterministic ranking.",
+                "parameters": [
+                    {"name": "departmentId", "in": "query", "schema": {"type": "string"}},
+                    {"name": "specialization", "in": "query", "schema": {"type": "string"}},
+                    {"name": "dutyStatus", "in": "query", "schema": {"type": "string"}},
+                    {"name": "availableOnly", "in": "query", "schema": {"type": "boolean"}},
+                    {"name": "hasAppointmentSlots", "in": "query", "schema": {"type": "boolean"}},
+                    {"name": "maxWaitMinutes", "in": "query", "schema": {"type": "integer"}},
+                    {"name": "maxWaitingPatients", "in": "query", "schema": {"type": "integer"}},
+                    {"name": "search", "in": "query", "schema": {"type": "string"}},
+                    {"name": "priority", "in": "query", "schema": {"type": "string"}},
+                    {"name": "sortBy", "in": "query", "schema": {"type": "string", "enum": ["recommended", "lowest_wait", "highest_wait", "fewest_waiting", "most_waiting", "earliest_available", "shortest_duration", "name_asc", "name_desc"]}}
+                ],
+                "responses": {"200": {"description": "Sorted and filtered doctor roster with workload & recommendation metadata."}, "400": {"description": "Invalid sort or filter parameter."}}
+            }
         }
     }
 }

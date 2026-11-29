@@ -23,4 +23,7 @@ python manage.py migrate
 echo "==> Seeding reproducible demonstration records (idempotent)..."
 python manage.py seed_demo
 
+echo "==> Ensuring all 26 individual employee accounts exist (idempotent, preserves passwords)..."
+python manage.py provision_staff_accounts --no-handover
+
 echo "==> FlowCare Backend build and initialization complete!"

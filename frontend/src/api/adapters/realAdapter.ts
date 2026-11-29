@@ -330,8 +330,8 @@ export class RealFlowCareApi implements FlowCareApiService {
   }
 
   // Doctor Roster & Workstation
-  async getDoctorRoster(): Promise<any[]> {
-    const res = await apiClient.get('/doctors/roster/');
+  async getDoctorRoster(params?: import('../contracts').DoctorRosterQueryParams): Promise<any[]> {
+    const res = await apiClient.get('/doctors/roster/', { params });
     return res.data;
   }
 

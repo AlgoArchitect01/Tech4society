@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { MetricCard } from '../components/common/MetricCard';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { SmartDoctorSelector } from '../components/hospital/SmartDoctorSelector';
 import { 
   LayoutDashboard, 
   Users, 
@@ -863,6 +864,14 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Doctor Workload, Capacity Balance & Smart Roster Monitor */}
+      <div className="bg-clinical-white border border-clinical-border rounded-xl p-6 shadow-subtle space-y-3">
+        <SmartDoctorSelector
+          mode="admin"
+          title="Doctor Workload, Capacity Balance & Duty Status Monitor"
+        />
+      </div>
     </div>
   );
 };

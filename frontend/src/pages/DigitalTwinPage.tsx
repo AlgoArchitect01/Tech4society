@@ -119,17 +119,17 @@ export const DigitalTwinPage: React.FC = () => {
           </div>
 
           {/* SVG Connection Lines representing patient pathways */}
-          <svg className="absolute inset-0 w-full h-full pointer-events-none stroke-slate-300" strokeWidth="2" strokeDasharray="4 4">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none stroke-slate-300" strokeWidth="0.4" strokeDasharray="1.2 1.2">
             {/* Line: Registration to General Medicine */}
-            <line x1="20%" y1="45%" x2="38%" y2="45%" />
+            <line x1="20" y1="45" x2="38" y2="45" />
             {/* Line: General Medicine to Laboratory */}
-            <line x1="48%" y1="40%" x2="66%" y2="28%" />
+            <line x1="48" y1="40" x2="66" y2="28" />
             {/* Line: General Medicine to Pharmacy */}
-            <line x1="48%" y1="50%" x2="66%" y2="65%" />
+            <line x1="48" y1="50" x2="66" y2="65" />
             {/* Line: Laboratory to General Medicine (Follow-up) */}
-            <path d="M 66% 28% Q 55% 15% 44% 35%" fill="none" stroke="#0077B6" strokeWidth="1.5" />
+            <path d="M 66 28 Q 55 15 44 35" fill="none" stroke="#0077B6" strokeWidth="0.35" />
             {/* Line: Pharmacy to Visit Completion */}
-            <line x1="76%" y1="65%" x2="90%" y2="45%" />
+            <line x1="76" y1="65" x2="90" y2="45" />
           </svg>
 
           {/* Interactive Nodes Canvas */}

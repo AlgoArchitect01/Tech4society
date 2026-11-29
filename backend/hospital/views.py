@@ -3,7 +3,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 from django.utils import timezone
-from django.db import models, transaction, IntegrityError
+from django.db import models, transaction, IntegrityError, OperationalError, connection
 from django.http import FileResponse
 from django.contrib.auth.models import User
 from django.contrib.auth import authenticate
@@ -11,6 +11,7 @@ from datetime import timedelta
 import os
 import random
 import secrets
+import threading
 import time
 import uuid
 
@@ -331,9 +332,10 @@ def create_audit_log(event_type, user_name='Hospital Staff', user_role='SYSTEM',
 @permission_classes([AllowAny])
 def auth_login(request):
     username = (request.data.get('username') or '').strip()
+    password = request.data.get('password') or ''
 
-    if not username:
-        return Response({'error': {'message': 'Staff ID / Username is required.'}}, status=status.HTTP_400_BAD_REQUEST)
+    if not username or not password:
+        return Response({'error': {'message': 'Username and password are required.'}}, status=status.HTTP_400_BAD_REQUEST)
 
     rate_key = f"{_get_client_ip(request)}:{username.lower()}"
     if _is_rate_limited(rate_key):
@@ -344,7 +346,7 @@ def auth_login(request):
             }
         }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-    # Resolve User strictly by username, email, or exact Doctor ID
+    # Resolve User strictly by username, email, or exact Doctor ID (never guess unseeded accounts)
     user = User.objects.filter(username__iexact=username).first()
     if not user:
         user = User.objects.filter(email__iexact=username).first()
@@ -355,10 +357,20 @@ def auth_login(request):
 
     if not user:
         _record_failed_attempt(rate_key)
-        return Response({'error': {'message': 'Invalid Staff ID. Please verify your username.'}}, status=status.HTTP_401_UNAUTHORIZED)
+        return Response({'error': {'message': 'Invalid credentials. Please verify Staff ID and password.'}}, status=status.HTTP_401_UNAUTHORIZED)
 
     if not user.is_active:
         return Response({'error': {'message': 'Account deactivated. Contact Hospital Administration.'}}, status=status.HTTP_403_FORBIDDEN)
+
+    if not user.check_password(password):
+        _record_failed_attempt(rate_key)
+        create_audit_log(
+            event_type='AUTH_FAILED',
+            user_name=username,
+            user_role='UNAUTHENTICATED',
+            details=f"Rejected invalid password login attempt for account '{username}'."
+        )
+        return Response({'error': {'message': 'Invalid credentials. Please verify Staff ID and password.'}}, status=status.HTTP_401_UNAUTHORIZED)
 
     role, doc, staff, user_data = build_authenticated_user_payload(user)
     if not role or not user_data:
@@ -499,16 +511,42 @@ def register_visit(request):
         waiting_count = 0
     else:
         dept = Department.objects.filter(id=dept_id).first() or Department.objects.first()
-        doctor = Doctor.objects.filter(id=doc_id).first()
+        doctor = Doctor.objects.filter(id=doc_id).select_related('department', 'user').first() if doc_id else None
+        if doc_id and not doctor:
+            return Response({'error': {'message': 'Selected doctor was not found.'}}, status=status.HTTP_404_NOT_FOUND)
+        if doctor:
+            # Backend eligibility revalidation (medical department + active account + operational duty status)
+            if doctor.department_id != dept.id:
+                return Response({
+                    'error': {
+                        'code': 'DOCTOR_DEPARTMENT_MISMATCH',
+                        'message': f"{doctor.name} ({doctor.specialization}) belongs to {doctor.department.name}, not {dept.name}."
+                    }
+                }, status=status.HTTP_409_CONFLICT)
+            if (doctor.user and not doctor.user.is_active) or doctor.duty_status in ['OFF_DUTY', 'ON_LEAVE', 'BREAK'] or not doctor.is_available:
+                return Response({
+                    'error': {
+                        'code': 'DOCTOR_UNAVAILABLE',
+                        'message': f"{doctor.name} is currently {doctor.duty_status} and cannot receive immediate assignments."
+                    }
+                }, status=status.HTTP_409_CONFLICT)
+
         token = f"{dept.code}-0{random.randint(20, 99)}"
-        waiting_count = QueueEntry.objects.filter(department=dept, status='WAITING').count()
-        # Non-emergency priority (URGENT, ELDERLY, WHEELCHAIR) placement without disrupting trauma or normal fairness
+        if doctor:
+            doc_metrics = _build_smart_doctor_roster(Doctor.objects.filter(id=doctor.id), priority=priority_val)
+            waiting_count = doc_metrics[0]['waitingPatientsCount'] if doc_metrics else 0
+            est_wait = doc_metrics[0]['estimatedWaitMinutes'] if doc_metrics else None
+            wait_mins = est_wait if est_wait is not None else max(10, (waiting_count + 1) * DEFAULT_CONSULTATION_DURATION_MINUTES)
+            if priority_val in ['URGENT', 'ELDERLY', 'WHEELCHAIR']:
+                wait_mins = max(5, wait_mins)
+        else:
+            waiting_count = QueueEntry.objects.filter(department=dept, status='WAITING').count()
+            wait_mins = 5 if priority_val in ['URGENT', 'ELDERLY', 'WHEELCHAIR'] else max(10, (waiting_count + 1) * 5)
+
         if priority_val in ['URGENT', 'ELDERLY', 'WHEELCHAIR']:
             q_pos = max(1, min(2, waiting_count + 1))
-            wait_mins = 5
         else:
             q_pos = waiting_count + 1
-            wait_mins = max(10, (waiting_count + 1) * 5)
 
     v_id = f"VIS-2026-{random.randint(1000, 9999)}"
     access_token = f"acc-{random.randint(100000, 999999)}"
@@ -852,30 +890,11 @@ def department_queue(request, department_id):
 
 @api_view(['GET'])
 def list_doctors(request):
-    dept_id = request.query_params.get('department_id')
+    dept_id = request.query_params.get('department_id') or request.query_params.get('departmentId')
     docs = Doctor.objects.all()
     if dept_id:
         docs = docs.filter(department_id=dept_id)
-    return Response([
-        {
-            'id': d.id,
-            'name': d.name,
-            'departmentId': d.department.id,
-            'departmentName': d.department.name,
-            'roomNumber': d.room_number,
-            'specialization': d.specialization,
-            'isAvailable': d.is_available,
-            'dutyStatus': d.duty_status,
-            'shiftName': d.shift_name,
-            'shiftStart': d.shift_start,
-            'shiftEnd': d.shift_end,
-            'maxDailyPatients': d.max_daily_patients,
-            'qualificationsSummary': d.qualifications_summary,
-            'activeConsultationsCount': d.active_consultations_count,
-            'waitingPatientsCount': QueueEntry.objects.filter(assigned_doctor=d, status='WAITING').count(),
-        }
-        for d in docs
-    ])
+    return Response(_build_smart_doctor_roster(docs))
 
 @api_view(['POST'])
 def call_patient(request, queue_id):
@@ -3400,13 +3419,141 @@ def update_assisted_patient(request, patient_id):
         'assignedEscortName': patient.assigned_escort_name
     })
 
-# --- NEW EXTENSIONS: DOCTORS, ROSTER & SPECIALISTS ---
+# --- NEW EXTENSIONS: DOCTORS, ROSTER, WORKLOAD RECOMMENDATION & SPECIALISTS ---
 
-@api_view(['GET'])
-def doctor_roster(request):
-    docs = Doctor.objects.all().select_related('department')
-    result = []
+DEFAULT_CONSULTATION_DURATION_MINUTES = 12
+STANDARD_OPD_SLOTS = [
+    '09:00 AM', '09:30 AM', '10:00 AM', '10:30 AM', '11:00 AM', '11:30 AM',
+    '12:00 PM', '02:00 PM', '02:30 PM', '03:00 PM', '03:30 PM', '04:00 PM'
+]
+VALID_ROSTER_SORTS = {
+    'recommended', 'lowest_wait', 'highest_wait', 'fewest_waiting', 'most_waiting',
+    'earliest_available', 'shortest_duration', 'name_asc', 'name_desc'
+}
+
+
+def _build_smart_doctor_roster(docs_qs, priority='NORMAL'):
+    """Compute batched doctor workload, dynamic wait estimates, eligibility, and deterministic ranking."""
+    docs = list(docs_qs.select_related('department', 'user').prefetch_related('schedules').order_by('id'))
+    if not docs:
+        return []
+
+    doc_ids = [d.id for d in docs]
+    now = timezone.now()
+    today_str = now.strftime('%Y-%m-%d')
+
+    # Batched single-pass queries (zero N+1 per-doctor DB queries)
+    active_entries = list(
+        QueueEntry.objects.filter(
+            assigned_doctor_id__in=doc_ids,
+            status__in=['WAITING', 'CALLED', 'IN_SERVICE']
+        ).select_related('visit')
+    )
+    completed_entries = list(
+        QueueEntry.objects.filter(
+            assigned_doctor_id__in=doc_ids,
+            status='COMPLETED',
+            called_at__isnull=False,
+            visit__completed_at__isnull=False,
+        ).values_list('assigned_doctor_id', 'called_at', 'visit__completed_at')
+    )
+    today_appointments = list(
+        Appointment.objects.filter(
+            doctor_id__in=doc_ids,
+            appointment_date=today_str,
+            status__in=['BOOKED', 'CHECKED_IN']
+        ).only('doctor_id', 'time_slot', 'status')
+    )
+
+    queues_by_doc = {d_id: [] for d_id in doc_ids}
+    for q in active_entries:
+        if q.assigned_doctor_id in queues_by_doc:
+            queues_by_doc[q.assigned_doctor_id].append(q)
+
+    durations_by_doc = {d_id: [] for d_id in doc_ids}
+    for doc_id_val, called_at_val, visit_completed_val in completed_entries:
+        mins = int(round((visit_completed_val - called_at_val).total_seconds() / 60.0))
+        if 2 <= mins <= 90 and doc_id_val in durations_by_doc:
+            durations_by_doc[doc_id_val].append(mins)
+
+    appts_by_doc = {d_id: [] for d_id in doc_ids}
+    for apt in today_appointments:
+        if apt.doctor_id in appts_by_doc:
+            appts_by_doc[apt.doctor_id].append(apt)
+
+    priority_upper = (priority or 'NORMAL').upper()
+    is_priority_patient = priority_upper in ['URGENT', 'EMERGENCY', 'STAT', 'ELDERLY', 'WHEELCHAIR']
+
+    entries = []
     for d in docs:
+        doc_queues = queues_by_doc.get(d.id, [])
+        waiting_list = [q for q in doc_queues if q.status == 'WAITING']
+        called_list = [q for q in doc_queues if q.status == 'CALLED']
+        in_service_list = [q for q in doc_queues if q.status == 'IN_SERVICE']
+
+        waiting_count = len(waiting_list)
+        called_count = len(called_list)
+        in_service_count = len(in_service_list)
+        follow_up_count = sum(1 for q in waiting_list if (q.consultation_round or 1) > 1)
+        priority_ahead_count = sum(
+            1 for q in waiting_list if (q.priority or 'NORMAL').upper() in ['URGENT', 'EMERGENCY', 'STAT', 'ELDERLY', 'WHEELCHAIR']
+        )
+
+        hist_durs = durations_by_doc.get(d.id, [])
+        has_sufficient_hist = len(hist_durs) >= 2
+        avg_consult_mins = int(round(sum(hist_durs) / len(hist_durs))) if has_sufficient_hist else DEFAULT_CONSULTATION_DURATION_MINUTES
+
+        doc_appts = appts_by_doc.get(d.id, [])
+        booked_slots = {a.time_slot for a in doc_appts}
+        available_slots = [s for s in STANDARD_OPD_SLOTS if s not in booked_slots]
+        next_available_slot = available_slots[0] if available_slots else None
+
+        user_active = d.user.is_active if d.user else True
+        is_operational_status = d.duty_status in ['AVAILABLE', 'IN_CONSULTATION'] and d.is_available and user_active
+
+        ineligibility_reason = None
+        if not user_active:
+            ineligibility_reason = "Doctor account is deactivated."
+        elif d.duty_status == 'OFF_DUTY':
+            ineligibility_reason = "Doctor is currently Off Duty."
+        elif d.duty_status == 'ON_LEAVE':
+            ineligibility_reason = "Doctor is currently On Leave."
+        elif d.duty_status == 'BREAK':
+            ineligibility_reason = "Doctor is currently on scheduled break."
+        elif not d.is_available:
+            ineligibility_reason = "Doctor is currently marked unavailable for new assignments."
+
+        # Dynamic waiting-time calculation (never fabricate 0 for unavailable/off-duty doctors)
+        if not is_operational_status:
+            est_wait = None
+            earliest_avail = None
+            wait_status = 'UNAVAILABLE'
+            wait_label = 'Estimate unavailable'
+            consult_status = d.duty_status
+        else:
+            remaining_active = 0
+            if in_service_list:
+                active_q = in_service_list[0]
+                if active_q.called_at:
+                    elapsed = max(0, int((now - active_q.called_at).total_seconds() / 60.0))
+                    remaining_active = max(3, avg_consult_mins - elapsed)
+                else:
+                    remaining_active = max(4, avg_consult_mins // 2)
+            elif d.duty_status == 'IN_CONSULTATION':
+                remaining_active = max(4, avg_consult_mins // 2)
+
+            if is_priority_patient:
+                queue_component = (priority_ahead_count * avg_consult_mins) + (called_count * 3)
+            else:
+                queue_component = (waiting_count * avg_consult_mins) + (called_count * max(3, avg_consult_mins // 2))
+
+            appt_buffer = min(len(doc_appts), 2) * 4 if not is_priority_patient else 0
+            est_wait = int(remaining_active + queue_component + appt_buffer)
+            earliest_avail = est_wait
+            wait_status = 'ESTIMATED'
+            wait_label = f"~{est_wait} min est." if est_wait > 0 else "Immediate (~0 min est.)"
+            consult_status = 'CONSULTING' if (in_service_count > 0 or d.duty_status == 'IN_CONSULTATION') else 'READY'
+
         schedules = [
             {
                 'id': s.id,
@@ -3419,10 +3566,8 @@ def doctor_roster(request):
             }
             for s in d.schedules.all()
         ]
-        waiting_q = QueueEntry.objects.filter(assigned_doctor=d, status='WAITING').count()
-        in_consult = QueueEntry.objects.filter(assigned_doctor=d, status='IN_SERVICE').first()
 
-        result.append({
+        entries.append({
             'id': d.id,
             'name': d.name,
             'departmentId': d.department.id,
@@ -3432,18 +3577,176 @@ def doctor_roster(request):
             'roomNumber': d.room_number,
             'specialization': d.specialization,
             'isAvailable': d.is_available,
+            'isEligible': is_operational_status,
+            'ineligibilityReason': ineligibility_reason,
             'dutyStatus': d.duty_status,
+            'consultationStatus': consult_status,
             'shiftName': d.shift_name,
             'shiftStart': d.shift_start,
             'shiftEnd': d.shift_end,
             'maxDailyPatients': d.max_daily_patients,
             'qualificationsSummary': d.qualifications_summary,
-            'activeConsultationsCount': d.active_consultations_count,
-            'waitingPatientsCount': waiting_q,
-            'currentServingToken': in_consult.token if in_consult else None,
-            'schedules': schedules
+            'activeConsultationsCount': max(d.active_consultations_count or 0, in_service_count),
+            'waitingPatientsCount': waiting_count,
+            'calledPatientsCount': called_count,
+            'followUpWaitingCount': follow_up_count,
+            'scheduledAppointmentsCount': len(doc_appts),
+            'hasAppointmentSlots': len(available_slots) > 0,
+            'nextAvailableAppointment': next_available_slot,
+            'estimatedWaitMinutes': est_wait,
+            'earliestAvailableMinutes': earliest_avail,
+            'waitEstimateStatus': wait_status,
+            'waitEstimateLabel': wait_label,
+            'avgConsultationMinutes': avg_consult_mins,
+            'isDurationFallback': not has_sufficient_hist,
+            'currentServingToken': in_service_list[0].token if in_service_list else None,
+            'schedules': schedules,
+            'isRecommended': False,
+            'recommendationRank': None,
+            'recommendationReason': None,
         })
-    return Response(result)
+
+    # Rank eligible doctors strictly by:
+    # 1. Earliest estimated consultation start
+    # 2. Lowest estimated waiting time
+    # 3. Fewest waiting patients (tie-breaker)
+    # 4. Deterministic doctor ID
+    eligible = [e for e in entries if e['isEligible'] and e['estimatedWaitMinutes'] is not None]
+    eligible.sort(key=lambda e: (
+        e['earliestAvailableMinutes'],
+        e['estimatedWaitMinutes'],
+        e['waitingPatientsCount'],
+        e['id']
+    ))
+    for idx, doc_entry in enumerate(eligible, start=1):
+        doc_entry['recommendationRank'] = idx
+        if idx == 1:
+            doc_entry['isRecommended'] = True
+            doc_entry['recommendationReason'] = (
+                f"Recommended: Estimated waiting time of {doc_entry['estimatedWaitMinutes']} minutes "
+                f"and {doc_entry['waitingPatientsCount']} patient{'s' if doc_entry['waitingPatientsCount'] != 1 else ''} ahead."
+            )
+        else:
+            doc_entry['recommendationReason'] = (
+                f"Eligible (#{idx}): Estimated waiting time of {doc_entry['estimatedWaitMinutes']} minutes "
+                f"and {doc_entry['waitingPatientsCount']} patient{'s' if doc_entry['waitingPatientsCount'] != 1 else ''} ahead."
+            )
+
+    for doc_entry in entries:
+        if not doc_entry['isEligible']:
+            doc_entry['recommendationReason'] = f"Ineligible: {doc_entry['ineligibilityReason']}"
+
+    return entries
+
+
+@api_view(['GET'])
+def doctor_roster(request):
+    """Smart doctor roster API supporting medical filtering, workload metrics, and deterministic ranking."""
+    qp = request.query_params
+    dept_id = (qp.get('departmentId') or qp.get('department_id') or '').strip()
+    specialization = (qp.get('specialization') or '').strip()
+    duty_status_raw = (qp.get('dutyStatus') or qp.get('duty_status') or '').strip()
+    available_only = (qp.get('availableOnly') or '').strip().lower() in ['1', 'true', 'yes']
+    has_appts_only = (qp.get('hasAppointmentSlots') or '').strip().lower() in ['1', 'true', 'yes']
+    search = (qp.get('search') or '').strip().lower()
+    sort_by = (qp.get('sortBy') or 'recommended').strip()
+    priority = (qp.get('priority') or 'NORMAL').strip()
+
+    if sort_by not in VALID_ROSTER_SORTS:
+        return Response({'error': {'message': f"Invalid sortBy '{sort_by}'. Allowed: {', '.join(sorted(VALID_ROSTER_SORTS))}"}}, status=400)
+
+    max_wait = None
+    if qp.get('maxWaitMinutes') not in (None, ''):
+        try:
+            max_wait = int(qp.get('maxWaitMinutes'))
+            if max_wait < 0:
+                raise ValueError()
+        except ValueError:
+            return Response({'error': {'message': 'maxWaitMinutes must be a non-negative integer.'}}, status=400)
+
+    max_waiting = None
+    if qp.get('maxWaitingPatients') not in (None, ''):
+        try:
+            max_waiting = int(qp.get('maxWaitingPatients'))
+            if max_waiting < 0:
+                raise ValueError()
+        except ValueError:
+            return Response({'error': {'message': 'maxWaitingPatients must be a non-negative integer.'}}, status=400)
+
+    docs_qs = Doctor.objects.all()
+    if dept_id:
+        docs_qs = docs_qs.filter(department_id=dept_id)
+    if specialization:
+        docs_qs = docs_qs.filter(specialization__iexact=specialization)
+
+    # Compute workload & recommendation on the medically eligible department/specialization pool
+    entries = _build_smart_doctor_roster(docs_qs, priority=priority)
+
+    # Apply operational filters without breaking recommendation rank within medical pool
+    if duty_status_raw:
+        allowed_statuses = {s.strip().upper() for s in duty_status_raw.split(',') if s.strip()}
+        entries = [e for e in entries if e['dutyStatus'].upper() in allowed_statuses]
+    if available_only:
+        entries = [e for e in entries if e['isEligible']]
+    if has_appts_only:
+        entries = [e for e in entries if e['hasAppointmentSlots']]
+    if max_wait is not None:
+        entries = [e for e in entries if e['estimatedWaitMinutes'] is not None and e['estimatedWaitMinutes'] <= max_wait]
+    if max_waiting is not None:
+        entries = [e for e in entries if e['waitingPatientsCount'] <= max_waiting]
+    if search:
+        entries = [
+            e for e in entries
+            if search in e['name'].lower()
+            or search in e['id'].lower()
+            or search in (e['specialization'] or '').lower()
+            or search in (e['departmentName'] or '').lower()
+        ]
+
+    # Apply requested sorting
+    if sort_by == 'recommended':
+        entries.sort(key=lambda e: (
+            0 if e['isEligible'] else 1,
+            e['recommendationRank'] if e['recommendationRank'] is not None else 9999,
+            e['id']
+        ))
+    elif sort_by == 'lowest_wait':
+        entries.sort(key=lambda e: (
+            0 if e['estimatedWaitMinutes'] is not None else 1,
+            e['estimatedWaitMinutes'] if e['estimatedWaitMinutes'] is not None else 99999,
+            e['waitingPatientsCount'],
+            e['id']
+        ))
+    elif sort_by == 'highest_wait':
+        entries.sort(key=lambda e: (
+            0 if e['estimatedWaitMinutes'] is not None else 1,
+            -(e['estimatedWaitMinutes'] if e['estimatedWaitMinutes'] is not None else -1),
+            e['id']
+        ))
+    elif sort_by == 'fewest_waiting':
+        entries.sort(key=lambda e: (
+            0 if e['isEligible'] else 1,
+            e['waitingPatientsCount'],
+            e['estimatedWaitMinutes'] if e['estimatedWaitMinutes'] is not None else 99999,
+            e['id']
+        ))
+    elif sort_by == 'most_waiting':
+        entries.sort(key=lambda e: (-e['waitingPatientsCount'], e['id']))
+    elif sort_by == 'earliest_available':
+        entries.sort(key=lambda e: (
+            0 if e['earliestAvailableMinutes'] is not None else 1,
+            e['earliestAvailableMinutes'] if e['earliestAvailableMinutes'] is not None else 99999,
+            e['waitingPatientsCount'],
+            e['id']
+        ))
+    elif sort_by == 'shortest_duration':
+        entries.sort(key=lambda e: (e['avgConsultationMinutes'], e['id']))
+    elif sort_by == 'name_asc':
+        entries.sort(key=lambda e: (e['name'].lower(), e['id']))
+    elif sort_by == 'name_desc':
+        entries.sort(key=lambda e: e['name'].lower(), reverse=True)
+
+    return Response(entries)
 
 @api_view(['PATCH', 'POST'])
 def update_doctor_status(request, doctor_id):
@@ -3738,9 +4041,19 @@ def refer_specialist(request):
     if visit.assigned_doctor_id and session.doctor_id != visit.assigned_doctor_id:
         return Response({'error': {'message': 'Unauthorized: Only the assigned consulting doctor may refer this patient.'}}, status=status.HTTP_403_FORBIDDEN)
 
-    target_doc = Doctor.objects.filter(id=target_doc_id).first()
+    target_doc = Doctor.objects.filter(id=target_doc_id).select_related('department', 'user').first()
     if not target_doc:
         return Response({'error': {'message': 'Target specialist not found'}}, status=404)
+    if (target_doc.user and not target_doc.user.is_active) or target_doc.duty_status in ['OFF_DUTY', 'ON_LEAVE', 'BREAK'] or not target_doc.is_available:
+        return Response({
+            'error': {
+                'code': 'SPECIALIST_UNAVAILABLE',
+                'message': f"{target_doc.name} ({target_doc.specialization}) is currently {target_doc.duty_status} and cannot receive immediate referrals."
+            }
+        }, status=status.HTTP_409_CONFLICT)
+
+    doc_metrics = _build_smart_doctor_roster(Doctor.objects.filter(id=target_doc.id), priority=priority)
+    est_wait = (doc_metrics[0]['estimatedWaitMinutes'] if doc_metrics and doc_metrics[0]['estimatedWaitMinutes'] is not None else DEFAULT_CONSULTATION_DURATION_MINUTES)
 
     QueueEntry.objects.filter(
         visit=visit,
@@ -3764,7 +4077,7 @@ def refer_specialist(request):
         department=target_doc.department,
         room_or_counter=target_doc.room_number,
         status='WAITING',
-        estimated_wait_minutes=15,
+        estimated_wait_minutes=est_wait,
         instructions=f"Proceed to {target_doc.room_number} ({target_doc.department.floor}). Referral: {notes}",
         order=visit.journey_stages.count() + 1
     )
@@ -4054,9 +4367,11 @@ def available_appointment_slots(request):
         'slots': slots
     })
 
+_APPOINTMENT_SQLITE_LOCK = threading.Lock()
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
-@transaction.atomic
 def book_appointment(request):
     data = request.data
     name = (data.get('patientName') or '').strip()
@@ -4079,44 +4394,54 @@ def book_appointment(request):
     dept = Department.objects.filter(id=dept_id).first() or Department.objects.first()
     doctor = Doctor.objects.filter(id=doc_id).first() if doc_id else Doctor.objects.filter(department=dept).first()
 
-    # Double-booking concurrency prevention (pre-check + DB UniqueConstraint safety net)
-    if doctor and Appointment.objects.filter(
-        doctor=doctor,
-        appointment_date=date_str,
-        time_slot=slot,
-        status__in=['BOOKED', 'CHECKED_IN']
-    ).exists():
-        return Response({
-            'error': {
-                'message': f"Time slot {slot} on {date_str} is already reserved for {doctor.name}. Please select an alternate slot."
-            }
-        }, status=status.HTTP_409_CONFLICT)
-
     booking_ref = f"APT-{secrets.token_hex(3).upper()}"
 
-    try:
-        with transaction.atomic():
-            apt = Appointment.objects.create(
-                booking_reference=booking_ref,
-                patient_name=name,
-                patient_phone=phone,
-                patient_age=age,
-                patient_gender=gender,
-                preferred_language=lang,
-                department=dept,
-                doctor=doctor,
-                appointment_date=date_str,
-                time_slot=slot,
-                symptoms=symptoms,
-                priority=priority,
-                status='BOOKED'
-            )
-    except IntegrityError:
-        return Response({
-            'error': {
-                'message': f"Time slot {slot} on {date_str} was concurrently reserved for {doctor.name if doctor else 'this doctor'}. Please choose another slot."
-            }
-        }, status=status.HTTP_409_CONFLICT)
+    def _reserve_slot():
+        if doctor and Appointment.objects.filter(
+            doctor=doctor,
+            appointment_date=date_str,
+            time_slot=slot,
+            status__in=['BOOKED', 'CHECKED_IN']
+        ).exists():
+            return None, Response({
+                'error': {
+                    'message': f"Time slot {slot} on {date_str} is already reserved for {doctor.name}. Please select an alternate slot."
+                }
+            }, status=status.HTTP_409_CONFLICT)
+
+        try:
+            with transaction.atomic():
+                created = Appointment.objects.create(
+                    booking_reference=booking_ref,
+                    patient_name=name,
+                    patient_phone=phone,
+                    patient_age=age,
+                    patient_gender=gender,
+                    preferred_language=lang,
+                    department=dept,
+                    doctor=doctor,
+                    appointment_date=date_str,
+                    time_slot=slot,
+                    symptoms=symptoms,
+                    priority=priority,
+                    status='BOOKED'
+                )
+                return created, None
+        except (IntegrityError, OperationalError):
+            return None, Response({
+                'error': {
+                    'message': f"Time slot {slot} on {date_str} was concurrently reserved for {doctor.name if doctor else 'this doctor'}. Please choose another slot."
+                }
+            }, status=status.HTTP_409_CONFLICT)
+
+    if connection.vendor == 'sqlite':
+        with _APPOINTMENT_SQLITE_LOCK:
+            apt, conflict_resp = _reserve_slot()
+    else:
+        apt, conflict_resp = _reserve_slot()
+
+    if conflict_resp is not None:
+        return conflict_resp
 
     create_audit_log(
         event_type='APPOINTMENT_BOOKED',

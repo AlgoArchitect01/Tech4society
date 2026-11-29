@@ -32,10 +32,16 @@ class Command(BaseCommand):
             default='flowcare_credentials_handover.json',
             help='Output path for the local uncommitted credential handover file.',
         )
+        parser.add_argument(
+            '--no-handover',
+            action='store_true',
+            help='Skip writing credential handover JSON (safe for automated deploy scripts).',
+        )
 
     def handle(self, *args, **options):
         reset_passwords = options['reset_passwords']
         output_file = options['output']
+        no_handover = options['no_handover']
 
         self.stdout.write(self.style.NOTICE("Initializing FlowCare individual staff & doctor account provisioning..."))
 
@@ -254,17 +260,22 @@ class Command(BaseCommand):
                 'status': 'ACTIVE'
             })
 
-        # 4. Write secure local-only credential handover file
-        with open(output_file, 'w', encoding='utf-8') as f:
-            json.dump({
-                'project': 'FlowCare Hospital Patient-Flow Decision Platform',
-                'generatedAt': '2026-11-29T05:30:00Z',
-                'totalEmployees': len(credentials_records),
-                'notice': 'CONFIDENTIAL CREDENTIAL HANDOVER FILE - STRICTLY PROHIBITED FROM GIT COMMIT',
-                'accounts': credentials_records
-            }, f, indent=2)
+        # 4. Write secure local-only credential handover file (unless --no-handover)
+        if not no_handover:
+            with open(output_file, 'w', encoding='utf-8') as f:
+                json.dump({
+                    'project': 'FlowCare Hospital Patient-Flow Decision Platform',
+                    'generatedAt': '2026-11-29T05:30:00Z',
+                    'totalEmployees': len(credentials_records),
+                    'notice': 'CONFIDENTIAL CREDENTIAL HANDOVER FILE - STRICTLY PROHIBITED FROM GIT COMMIT',
+                    'accounts': credentials_records
+                }, f, indent=2)
 
-        self.stdout.write(self.style.SUCCESS(
-            f"Successfully provisioned individual accounts for {len(credentials_records)} employees!\n"
-            f"Secure credential handover written locally to: {output_file}"
-        ))
+            self.stdout.write(self.style.SUCCESS(
+                f"Successfully provisioned individual accounts for {len(credentials_records)} employees!\n"
+                f"Secure credential handover written locally to: {output_file}"
+            ))
+        else:
+            self.stdout.write(self.style.SUCCESS(
+                f"Successfully verified/provisioned {len(credentials_records)} individual employee accounts (handover file skipped)."
+            ))
