@@ -33,10 +33,18 @@ urlpatterns = [
     # Doctor Workflow
     path('doctor/consultations/<str:visit_id>/complete/', views.complete_consultation),
 
-    # Laboratory
+    # Laboratory & Diagnostics
+    path('laboratory/workstation/', views.laboratory_workstation_data),
+    path('laboratory/referrals/<str:referral_id>/acknowledge/', views.laboratory_acknowledge_referral),
+    path('laboratory/referrals/<str:referral_id>/start-service/', views.laboratory_start_procedure),
+    path('doctor/referrals/<str:referral_id>/review/', views.doctor_review_diagnostic_results),
     path('laboratory/check-in/', views.laboratory_check_in),
     path('diagnostics/<str:visit_id>/sample-collected/', views.sample_collected),
     path('diagnostics/<str:visit_id>/results-ready/', views.results_ready),
+
+    # Dedicated Emergency Department Transfer
+    path('emergency/transfers/', views.emergency_transfers_list),
+    path('emergency/transfers/<str:transfer_id>/acknowledge/', views.emergency_transfer_acknowledge),
 
     # Pharmacy
     path('pharmacy/dispense/<str:visit_id>/', views.pharmacy_dispense),

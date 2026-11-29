@@ -268,6 +268,10 @@ export interface HospitalKPIs {
   congestedDepartmentsCount: number;
   systemConnectionStatus: 'CONNECTED' | 'DISCONNECTED' | 'DEGRADED';
   lastRefreshedAt: string;
+  statReferralsCount?: number;
+  urgentReferralsCount?: number;
+  unacknowledgedDiagnosticsCount?: number;
+  emergencyTransfersCount?: number;
 }
 
 export interface NotificationItem {

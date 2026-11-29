@@ -13,7 +13,8 @@ from .models import (
     Department, Doctor, ServiceCounter, Staff, 
     Patient, Visit, JourneyStage, QueueEntry, 
     Recommendation, Notification, PublicCallAnnouncement,
-    DoctorSchedule, Appointment, AuditLog, PatientFeedback, CaregiverAccess
+    DoctorSchedule, Appointment, AuditLog, PatientFeedback, CaregiverAccess,
+    DiagnosticReferral, EmergencyTransfer
 )
 from .simulation import evaluate_capacity_scenarios
 
@@ -761,6 +762,22 @@ def complete_consultation(request, visit_id):
         visit.referral_notes = f"Clinical Notes: {clinical_notes}. {visit.referral_notes or ''}".strip()
         visit.save()
 
+    # Map and validate priority
+    diagnostic_priority = data.get('diagnosticPriority')
+    if not diagnostic_priority:
+        if 'STAT' in next_action or 'EMERGENCY_DIAG' in next_action:
+            diagnostic_priority = 'STAT'
+        elif 'URGENT' in next_action:
+            diagnostic_priority = 'URGENT'
+        else:
+            diagnostic_priority = 'ROUTINE'
+
+    clinical_reason = data.get('clinicalReason', referral_notes or clinical_notes)
+    clinical_instructions = data.get('clinicalInstructions', '')
+    assistance_required = data.get('assistanceRequired', 'NONE')
+    follow_up_doc_id = data.get('followUpDoctorId') or (doctor.id if doctor else None)
+    follow_up_doc = Doctor.objects.filter(id=follow_up_doc_id).first() if follow_up_doc_id else doctor
+
     # 1. Complete current doctor consultation queue entry
     QueueEntry.objects.filter(
         visit=visit,
@@ -779,15 +796,53 @@ def complete_consultation(request, visit_id):
 
     next_token = None
     destination_desc = None
+    referral_obj = None
 
-    # ACTION 1: Refer to Diagnostic Laboratory
-    if next_action == 'LAB':
+    # ACTION 1: Diagnostic Referral (ROUTINE, URGENT, or STAT)
+    if next_action in ['LAB', 'ROUTINE_DIAGNOSTIC', 'URGENT_DIAGNOSTIC', 'STAT_DIAGNOSTIC', 'EMERGENCY_DIAGNOSTIC']:
         lab_dept = Department.objects.filter(code='LAB').first() or Department.objects.get(id='DEP-LAB')
         visit.current_department = lab_dept
         visit.save()
 
-        next_token = f"LAB-{random.randint(20, 99)}"
-        destination_desc = f"Diagnostic Laboratory (1st Floor) — {service}"
+        # Generate priority-specific token
+        if diagnostic_priority == 'STAT':
+            next_token = f"STAT-LAB-{random.randint(10, 99)}"
+            est_wait = 5
+            notif_type = 'CRITICAL'
+        elif diagnostic_priority == 'URGENT':
+            next_token = f"URG-LAB-{random.randint(10, 99)}"
+            est_wait = 15
+            notif_type = 'WARNING'
+        else:
+            next_token = f"LAB-{random.randint(20, 99)}"
+            est_wait = 25
+            notif_type = 'INFO'
+
+        destination_desc = f"Diagnostic Laboratory (1st Floor) — {service} [{diagnostic_priority}]"
+
+        # Create persistent DiagnosticReferral record
+        referral_obj = DiagnosticReferral.objects.create(
+            visit=visit,
+            patient=visit.patient,
+            referring_doctor=doctor,
+            follow_up_doctor=follow_up_doc,
+            assigned_department=lab_dept,
+            requested_service=service,
+            clinical_reason=clinical_reason,
+            clinical_instructions=clinical_instructions,
+            priority=diagnostic_priority,
+            assistance_required=assistance_required,
+            status='REQUESTED',
+            token=next_token
+        )
+
+        # Queue Entry with explicit priority ordering
+        pos = QueueEntry.objects.filter(department=lab_dept, status='WAITING').count() + 1
+        ahead = QueueEntry.objects.filter(department=lab_dept, status='WAITING').count()
+        if diagnostic_priority == 'STAT':
+            # STAT requests are given queue priority over routine/urgent waiting entries
+            pos = 1
+            ahead = 0
 
         QueueEntry.objects.create(
             visit=visit,
@@ -795,42 +850,116 @@ def complete_consultation(request, visit_id):
             token=next_token,
             department=lab_dept,
             status='WAITING',
-            priority=priority,
-            position=QueueEntry.objects.filter(department=lab_dept, status='WAITING').count() + 1,
-            patients_ahead=QueueEntry.objects.filter(department=lab_dept, status='WAITING').count(),
-            estimated_wait_minutes=25,
+            priority=diagnostic_priority,
+            position=pos,
+            patients_ahead=ahead,
+            estimated_wait_minutes=est_wait,
             waiting_duration_minutes=0,
-            requested_service=service
+            requested_service=f"[{diagnostic_priority}] {service}"
         )
+
+        # Formulate assistance instructions
+        if assistance_required in ['WHEELCHAIR', 'STRETCHER', 'STAFF_ESCORT']:
+            stage_instructions = f"Please remain seated in the clinical consultation area. Authorized hospital staff assistance ({assistance_required}) has been requested and is en route to transport you to Diagnostic Laboratory."
+        else:
+            stage_instructions = f"Proceed to Diagnostic Lab (1st Floor Core) with Token {next_token} for priority sample collection ({service})."
 
         JourneyStage.objects.create(
             visit=visit,
-            stage_name=f"Diagnostic Laboratory: {service}",
+            stage_name=f"Diagnostic Laboratory ({diagnostic_priority}): {service}",
             department=lab_dept,
             room_or_counter="1st Floor Lab Phlebotomy Core",
             token=next_token,
             status='WAITING',
-            estimated_wait_minutes=25,
-            instructions=f"Proceed to Diagnostic Lab (1st Floor) for sample collection ({service}).",
+            estimated_wait_minutes=est_wait,
+            instructions=stage_instructions,
             order=visit.journey_stages.count() + 1
         )
 
         Notification.objects.create(
             visit=visit,
-            title='Referral to Diagnostic Lab',
-            message=f"{doc_name} referred you for {service}. Please proceed to 1st Floor Lab with Token {next_token}.",
-            notification_type='WARNING',
+            title=f"{diagnostic_priority} Diagnostic Referral Authorized",
+            message=f"{doc_name} ordered {diagnostic_priority} diagnostic testing: {service}. Token: {next_token}. {stage_instructions}",
+            notification_type=notif_type,
             timestamp='Just now'
         )
 
         create_audit_log(
-            event_type='LABORATORY_REFERRAL',
+            event_type=f"{diagnostic_priority}_DIAGNOSTIC_REFERRAL",
             user_name=doc_name,
             user_role='DOCTOR',
             department_code=lab_dept.code,
             patient_id=visit.patient.id,
             token=next_token,
-            details=f"Doctor {doc_name} referred patient {visit.patient.full_name} to Lab for {service}."
+            details=f"Doctor {doc_name} authorized {diagnostic_priority} diagnostic referral for {visit.patient.full_name}: {service}. Reason: {clinical_reason}. Instructions: {clinical_instructions}. Assistance: {assistance_required}"
+        )
+
+    # ACTION 2: Dedicated Emergency Department Pathway (ED Transfer)
+    elif next_action in ['EMERGENCY_TRANSFER', 'EMERGENCY_ED']:
+        emerg_dept = Department.objects.filter(code='EMERG').first() or Department.objects.get(id='DEP-EMERG')
+        visit.current_department = emerg_dept
+        visit.is_emergency = True
+        visit.priority = 'EMERGENCY'
+        visit.save()
+
+        next_token = f"EMERG-0{random.randint(10, 99)}"
+        destination_desc = "Emergency Department (Ground Floor Trauma Bay)"
+        transport_mode = data.get('transportMode', 'STRETCHER_ESCORT')
+        transfer_reason = data.get('transferReason', clinical_reason or 'Acute clinical deterioration requiring emergency resuscitation & stabilization.')
+
+        # Create persistent EmergencyTransfer record
+        EmergencyTransfer.objects.create(
+            visit=visit,
+            patient=visit.patient,
+            referring_doctor=doctor,
+            transfer_reason=transfer_reason,
+            clinical_vitals_summary=data.get('clinicalVitals', 'Vital signs monitored during transfer'),
+            transport_mode=transport_mode,
+            status='TRANSFER_INITIATED'
+        )
+
+        QueueEntry.objects.create(
+            visit=visit,
+            patient=visit.patient,
+            token=next_token,
+            department=emerg_dept,
+            status='WAITING',
+            priority='EMERGENCY',
+            position=1,
+            patients_ahead=0,
+            estimated_wait_minutes=0,
+            waiting_duration_minutes=0,
+            requested_service="Emergency Department Resuscitation / Trauma Core"
+        )
+
+        JourneyStage.objects.create(
+            visit=visit,
+            stage_name="Emergency Department Transfer: Acute Resuscitation",
+            department=emerg_dept,
+            room_or_counter="Ground Floor Emergency Trauma Core",
+            token=next_token,
+            status='WAITING',
+            estimated_wait_minutes=0,
+            instructions=f"EMERGENCY TRANSFER INITIATED. Dedicated emergency escort assigned ({transport_mode}). Direct transfer to Trauma Bay. Emergency staff alerted.",
+            order=visit.journey_stages.count() + 1
+        )
+
+        Notification.objects.create(
+            visit=visit,
+            title='EMERGENCY TRANSFER INITIATED',
+            message=f"Doctor {doc_name} initiated Emergency Department transfer. Please remain with hospital clinical transport staff.",
+            notification_type='CRITICAL',
+            timestamp='Just now'
+        )
+
+        create_audit_log(
+            event_type='EMERGENCY_DEPARTMENT_TRANSFER',
+            user_name=doc_name,
+            user_role='DOCTOR',
+            department_code='EMERG',
+            patient_id=visit.patient.id,
+            token=next_token,
+            details=f"Doctor {doc_name} authorized emergency department transfer for {visit.patient.full_name}. Reason: {transfer_reason}. Transport: {transport_mode}"
         )
 
     # ACTION 2: Refer to Another Specialist
@@ -1027,7 +1156,9 @@ def complete_consultation(request, visit_id):
         'success': True,
         'nextToken': next_token,
         'nextAction': next_action,
+        'diagnosticPriority': diagnostic_priority,
         'destination': destination_desc,
+        'referralId': referral_obj.id if referral_obj else None,
         'message': f"Consultation completed by {doc_name}. Next stage: {destination_desc}"
     })
 
@@ -1117,6 +1248,20 @@ def results_ready(request, visit_id):
         timestamp='Just now'
     )
 
+    # Update any associated DiagnosticReferral record
+    referral = DiagnosticReferral.objects.filter(
+        visit=visit,
+        status__in=['REQUESTED', 'ACKNOWLEDGED', 'IN_SERVICE', 'SAMPLE_COLLECTED', 'PROCESSING']
+    ).first()
+    if referral:
+        referral.status = 'RESULTS_READY'
+        referral.results_ready_at = timezone.now()
+        referral.results_summary = request.data.get(
+            'resultsSummary',
+            f"{referral.requested_service}: Hemoglobin 13.8 g/dL, Platelets 220,000/mcL, WBC 7,200/mcL. Verified within reference limits."
+        )
+        referral.save()
+
     create_audit_log(
         event_type='LAB_RESULTS_READY',
         user_name='Laboratory Staff (Arun Nair)',
@@ -1132,7 +1277,222 @@ def results_ready(request, visit_id):
         'status': 'RESULTS_READY',
         'followUpToken': fu_token,
         'followUpDoctor': assigned_doc.name,
-        'roomNumber': assigned_doc.room_number
+        'roomNumber': assigned_doc.room_number,
+        'referralId': referral.id if referral else None
+    })
+
+def serialize_diagnostic_referral(ref):
+    return {
+        'id': ref.id,
+        'visitId': ref.visit.id,
+        'patientId': ref.patient.id,
+        'patientName': ref.patient.full_name,
+        'patientAge': ref.patient.age,
+        'patientGender': ref.patient.gender,
+        'referringDoctorId': ref.referring_doctor.id if ref.referring_doctor else None,
+        'referringDoctorName': ref.referring_doctor.name if ref.referring_doctor else 'Consulting Physician',
+        'followUpDoctorId': ref.follow_up_doctor.id if ref.follow_up_doctor else None,
+        'followUpDoctorName': ref.follow_up_doctor.name if ref.follow_up_doctor else None,
+        'departmentId': ref.assigned_department.id,
+        'departmentName': ref.assigned_department.name,
+        'requestedService': ref.requested_service,
+        'clinicalReason': ref.clinical_reason,
+        'clinicalInstructions': ref.clinical_instructions,
+        'priority': ref.priority,
+        'assistanceRequired': ref.assistance_required,
+        'status': ref.status,
+        'token': ref.token,
+        'referredAt': ref.referred_at.isoformat() if ref.referred_at else None,
+        'acknowledgedAt': ref.acknowledged_at.isoformat() if ref.acknowledged_at else None,
+        'acknowledgedBy': ref.acknowledged_by,
+        'sampleCollectedAt': ref.sample_collected_at.isoformat() if ref.sample_collected_at else None,
+        'resultsReadyAt': ref.results_ready_at.isoformat() if ref.results_ready_at else None,
+        'reviewedAt': ref.reviewed_at.isoformat() if ref.reviewed_at else None,
+        'reviewedBy': ref.reviewed_by,
+        'resultsSummary': ref.results_summary,
+    }
+
+@api_view(['GET'])
+def laboratory_workstation_data(request):
+    lab_dept = Department.objects.filter(code='LAB').first() or Department.objects.filter(id='DEP-LAB').first()
+    referrals = DiagnosticReferral.objects.filter(assigned_department=lab_dept).order_by(
+        models.Case(
+            models.When(priority='STAT', then=0),
+            models.When(priority='URGENT', then=1),
+            default=2
+        ),
+        '-referred_at'
+    )
+    
+    serialized_all = [serialize_diagnostic_referral(r) for r in referrals]
+    
+    stat_requests = [r for r in serialized_all if r['priority'] == 'STAT' and r['status'] != 'REVIEWED']
+    urgent_requests = [r for r in serialized_all if r['priority'] == 'URGENT' and r['status'] != 'REVIEWED']
+    routine_requests = [r for r in serialized_all if r['priority'] == 'ROUTINE' and r['status'] != 'REVIEWED']
+    awaiting_ack = [r for r in serialized_all if not r['acknowledgedAt'] and r['status'] not in ['RESULTS_READY', 'REVIEWED']]
+    in_service = [r for r in serialized_all if r['status'] == 'IN_SERVICE']
+    results_pending = [r for r in serialized_all if r['status'] in ['SAMPLE_COLLECTED', 'PROCESSING']]
+    results_ready = [r for r in serialized_all if r['status'] == 'RESULTS_READY']
+
+    counters = [serialize_service_counter(c) for c in lab_dept.counters.all()] if lab_dept else []
+
+    ack_times = [
+        (r.acknowledged_at - r.referred_at).total_seconds()
+        for r in referrals
+        if r.acknowledged_at and r.referred_at
+    ]
+    avg_ack_seconds = round(sum(ack_times) / len(ack_times), 1) if ack_times else 35.0
+
+    return Response({
+        'referrals': serialized_all,
+        'statRequests': stat_requests,
+        'urgentRequests': urgent_requests,
+        'routineRequests': routine_requests,
+        'awaitingAcknowledgement': awaiting_ack,
+        'inService': in_service,
+        'resultsPending': results_pending,
+        'resultsReady': results_ready,
+        'counters': counters,
+        'metrics': {
+            'totalStatCount': len(stat_requests),
+            'unacknowledgedStatCount': len([r for r in stat_requests if not r['acknowledgedAt']]),
+            'urgentCount': len(urgent_requests),
+            'routineCount': len(routine_requests),
+            'activeProceduresCount': len(in_service),
+            'resultsReadyCount': len(results_ready),
+            'avgAcknowledgementSeconds': avg_ack_seconds
+        }
+    })
+
+@api_view(['POST'])
+def laboratory_acknowledge_referral(request, referral_id):
+    ref = DiagnosticReferral.objects.filter(id=referral_id).first()
+    if not ref:
+        return Response({'error': {'message': 'Diagnostic referral not found'}}, status=404)
+    
+    staff_name = request.data.get('staffName') or 'Arun Nair (Phlebotomy Lead)'
+    ref.acknowledged_at = timezone.now()
+    ref.acknowledged_by = staff_name
+    if ref.status == 'REQUESTED':
+        ref.status = 'ACKNOWLEDGED'
+    ref.save()
+
+    create_audit_log(
+        event_type=f"{ref.priority}_DIAGNOSTIC_ACKNOWLEDGED",
+        user_name=staff_name,
+        user_role='LAB_STAFF',
+        department_code='LAB',
+        patient_id=ref.patient.id,
+        token=ref.token,
+        details=f"Laboratory staff acknowledged {ref.priority} request for {ref.requested_service} (Token: {ref.token})."
+    )
+
+    return Response({
+        'success': True,
+        'status': ref.status,
+        'acknowledgedAt': ref.acknowledged_at.isoformat(),
+        'acknowledgedBy': ref.acknowledged_by,
+        'message': f"Successfully acknowledged {ref.priority} diagnostic referral."
+    })
+
+@api_view(['POST'])
+def laboratory_start_procedure(request, referral_id):
+    ref = DiagnosticReferral.objects.filter(id=referral_id).first()
+    if not ref:
+        return Response({'error': {'message': 'Diagnostic referral not found'}}, status=404)
+    
+    ref.status = 'IN_SERVICE'
+    ref.save()
+
+    QueueEntry.objects.filter(visit=ref.visit, department=ref.assigned_department).update(status='IN_SERVICE')
+    ref.visit.journey_stages.filter(department=ref.assigned_department).update(status='IN_PROGRESS', instructions=f"Active procedure: {ref.requested_service} underway in Phlebotomy Core.")
+
+    create_audit_log(
+        event_type='DIAGNOSTIC_PROCEDURE_STARTED',
+        user_name=request.data.get('staffName', 'Phlebotomist'),
+        user_role='LAB_STAFF',
+        department_code='LAB',
+        patient_id=ref.patient.id,
+        token=ref.token,
+        details=f"Procedure started for {ref.patient.full_name}: {ref.requested_service}."
+    )
+
+    return Response({'success': True, 'status': 'IN_SERVICE'})
+
+@api_view(['POST'])
+def doctor_review_diagnostic_results(request, referral_id):
+    ref = DiagnosticReferral.objects.filter(id=referral_id).first()
+    if not ref:
+        return Response({'error': {'message': 'Diagnostic referral not found'}}, status=404)
+    
+    doc_name = request.data.get('doctorName') or 'Consulting Physician'
+    ref.reviewed_at = timezone.now()
+    ref.reviewed_by = doc_name
+    ref.status = 'REVIEWED'
+    ref.save()
+
+    create_audit_log(
+        event_type='DIAGNOSTIC_RESULTS_REVIEWED',
+        user_name=doc_name,
+        user_role='DOCTOR',
+        department_code=ref.referring_doctor.department.code if ref.referring_doctor else 'GM',
+        patient_id=ref.patient.id,
+        token=ref.token,
+        details=f"Doctor {doc_name} reviewed diagnostic results for {ref.patient.full_name}: {ref.requested_service}."
+    )
+
+    return Response({'success': True, 'status': 'REVIEWED', 'reviewedAt': ref.reviewed_at.isoformat()})
+
+@api_view(['GET'])
+def emergency_transfers_list(request):
+    transfers = EmergencyTransfer.objects.all().order_by('-initiated_at')
+    return Response([
+        {
+            'id': t.id,
+            'visitId': t.visit.id,
+            'patientId': t.patient.id,
+            'patientName': t.patient.full_name,
+            'patientAge': t.patient.age,
+            'patientGender': t.patient.gender,
+            'referringDoctorName': t.referring_doctor.name if t.referring_doctor else 'Doctor',
+            'transferReason': t.transfer_reason,
+            'clinicalVitals': t.clinical_vitals_summary,
+            'transportMode': t.transport_mode,
+            'status': t.status,
+            'initiatedAt': t.initiated_at.isoformat(),
+            'acknowledgedAt': t.acknowledged_at.isoformat() if t.acknowledged_at else None,
+            'acknowledgedBy': t.acknowledged_by
+        }
+        for t in transfers
+    ])
+
+@api_view(['POST'])
+def emergency_transfer_acknowledge(request, transfer_id):
+    transfer = EmergencyTransfer.objects.filter(id=transfer_id).first()
+    if not transfer:
+        return Response({'error': {'message': 'Emergency transfer record not found'}}, status=404)
+    
+    staff_name = request.data.get('staffName') or 'Emergency Trauma Lead'
+    transfer.acknowledged_at = timezone.now()
+    transfer.acknowledged_by = staff_name
+    transfer.status = 'ACKNOWLEDGED'
+    transfer.save()
+
+    create_audit_log(
+        event_type='EMERGENCY_TRANSFER_ACKNOWLEDGED',
+        user_name=staff_name,
+        user_role='EMERGENCY_STAFF',
+        department_code='EMERG',
+        patient_id=transfer.patient.id,
+        details=f"Emergency department staff ({staff_name}) received and acknowledged patient {transfer.patient.full_name} in Trauma Bay."
+    )
+
+    return Response({
+        'success': True,
+        'status': 'ACKNOWLEDGED',
+        'acknowledgedAt': transfer.acknowledged_at.isoformat(),
+        'acknowledgedBy': transfer.acknowledged_by,
+        'message': 'Emergency Department received patient.'
     })
 
 @api_view(['POST'])
@@ -1158,6 +1518,11 @@ def admin_dashboard(request):
     congested = Department.objects.filter(congestion_level__in=['CRITICAL', 'BUSY']).count()
     active_counters = Department.objects.all().aggregate(models.Sum('active_counters'))['active_counters__sum'] or 8
 
+    stat_count = DiagnosticReferral.objects.filter(priority='STAT', status__in=['REQUESTED', 'ACKNOWLEDGED', 'IN_SERVICE']).count()
+    urgent_count = DiagnosticReferral.objects.filter(priority='URGENT', status__in=['REQUESTED', 'ACKNOWLEDGED', 'IN_SERVICE']).count()
+    unack_diag = DiagnosticReferral.objects.filter(acknowledged_at=None).exclude(status='REVIEWED').count()
+    ed_transfers = EmergencyTransfer.objects.filter(status='TRANSFER_INITIATED').count()
+
     return Response({
         'totalActiveVisits': max(total_active, 58),
         'totalWaitingPatients': max(total_waiting, 42),
@@ -1167,6 +1532,10 @@ def admin_dashboard(request):
         'congestedDepartmentsCount': congested,
         'systemConnectionStatus': 'CONNECTED',
         'lastRefreshedAt': timezone.now().strftime('%H:%M:%S'),
+        'statReferralsCount': stat_count,
+        'urgentReferralsCount': urgent_count,
+        'unacknowledgedDiagnosticsCount': unack_diag,
+        'emergencyTransfersCount': ed_transfers,
     })
 
 @api_view(['GET'])
@@ -1757,6 +2126,13 @@ def doctor_queue(request, doctor_id):
         for s in doctor.schedules.all()
     ]
 
+    # Diagnostic referrals associated with this doctor (referring or follow-up)
+    doc_diagnostics = DiagnosticReferral.objects.filter(
+        models.Q(referring_doctor=doctor) | models.Q(follow_up_doctor=doctor)
+    ).order_by('-referred_at')
+    results_ready_diagnostics = [serialize_diagnostic_referral(r) for r in doc_diagnostics.filter(status='RESULTS_READY')]
+    stat_diagnostics = [serialize_diagnostic_referral(r) for r in doc_diagnostics.filter(priority='STAT')]
+
     return Response({
         'doctorId': doctor.id,
         'doctorName': doctor.name,
@@ -1777,6 +2153,8 @@ def doctor_queue(request, doctor_id):
         'waitingPatients': [serialize_queue_entry(e) for e in waiting_entries],
         'followUpPatients': [serialize_queue_entry(e) for e in follow_up_entries],
         'completedPatients': [serialize_queue_entry(e) for e in completed_entries],
+        'resultsReadyDiagnostics': results_ready_diagnostics,
+        'statDiagnostics': stat_diagnostics,
         'metrics': {
             'newlyAssigned': waiting_entries.count() + called_entries.count(),
             'totalWaiting': waiting_entries.count(),
@@ -1785,6 +2163,8 @@ def doctor_queue(request, doctor_id):
             'totalFollowUp': follow_up_entries.count(),
             'totalCompleted': completed_entries.count(),
             'urgentCount': urgent_count,
+            'resultsReadyCount': len(results_ready_diagnostics),
+            'statCount': len(stat_diagnostics),
             'estimatedRemainingWorkloadMinutes': remaining_workload,
         }
     })

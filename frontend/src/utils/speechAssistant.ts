@@ -321,6 +321,72 @@ export const getSectionNarration = (
           return 'Navigation assistance: If you need help finding rooms or require an escort, tap the Request Staff Guide button.';
       }
 
+    case 'diagnostic_confirmed':
+      switch (lang) {
+        case 'hi': return 'डॉक्टर द्वारा नैदानिक परीक्षण की पुष्टि कर दी गई है।';
+        case 'pa': return 'ਡਾਕਟਰ ਵੱਲੋਂ ਲੈਬ ਟੈਸਟ ਦੀ ਪੁਸ਼ਟੀ ਕੀਤੀ ਗਈ ਹੈ।';
+        case 'mr': return 'डॉक्टरांनी निदान चाचणी मंजूर केली आहे.';
+        case 'or': return 'ଡାକ୍ତର ଡାଇଗ୍ନୋଷ୍ଟିକ୍ ପରୀକ୍ଷା ନିଶ୍ଚିତ କରିଛନ୍ତି।';
+        case 'te': return 'వైద్యులు నిర్ధారణ పరీక్షను ధృవీకరించారు.';
+        case 'bn': return 'ডাক্তার ডায়াগনস্টিক পরীক্ষা নিশ্চিত করেছেন।';
+        default: return 'Diagnostic referral confirmed by consulting doctor.';
+      }
+
+    case 'diagnostic_assigned':
+      switch (lang) {
+        case 'hi': return `नैदानिक विभाग सौंपा गया: ${params.departmentName || 'डायग्नोस्टिक लैब'}।`;
+        case 'pa': return `ਨਿਦਾਨ ਵਿਭਾਗ ਦਿੱਤਾ ਗਿਆ: ${params.departmentName || 'ਲੈਬਾਰਟਰੀ'}।`;
+        case 'mr': return `निदान विभाग नेमला: ${params.departmentName || 'लॅब'}।`;
+        case 'or': return `ଡାଇଗ୍ନୋଷ୍ଟିକ୍ ବିଭାଗ ନିର୍ଦ୍ଧାରିତ: ${params.departmentName || 'ଲାବୋରେଟୋରୀ'}।`;
+        case 'te': return `నిర్ధారణ విభాగం కేటాయించబడింది: ${params.departmentName || 'ప్రయోగశాల'}।`;
+        case 'bn': return `ডায়াগনস্টিক বিভাগ নির্ধারিত: ${params.departmentName || 'ল্যাবরেটরি'}।`;
+        default: return `Diagnostic department assigned: ${params.departmentName || 'Diagnostic Laboratory'}.`;
+      }
+
+    case 'wait_for_assistance':
+      switch (lang) {
+        case 'hi': return 'कृपया यहीं प्रतीक्षा करें। अस्पताल के अधिकृत कर्मचारी आपको ले जाने आ रहे हैं।';
+        case 'pa': return 'ਕਿਰਪਾ ਕਰਕੇ ਇੱਥੇ ਹੀ ਉਡੀਕ ਕਰੋ। ਹਸਪਤਾਲ ਦੇ ਸਹਾਇਕ ਤੁਹਾਨੂੰ ਲੈਣ ਆ ਰਹੇ ਹਨ।';
+        case 'mr': return 'कृपया येथेच प्रतीक्षा करा. रुग्णालय साहाय्यक आपल्याला नेण्यासाठी येत आहेत.';
+        case 'or': return 'ଦୟାକରି ଏଠାରେ ଅପେକ୍ଷା କରନ୍ତୁ। ହସ୍ପିଟାଲ୍ କର୍ମଚାରୀ ଆପଣଙ୍କୁ ନେବା ପାଇଁ ଆସୁଛନ୍ତି।';
+        case 'te': return 'దయచేసి ఇక్కడే వేచి ఉండండి. ఆసుపత్రి సహాయక సిబ్బంది మిమ్మల్ని తీసుకెళ్లడానికి వస్తున్నారు.';
+        case 'bn': return 'দয়া করে এখানেই অপেক্ষা করুন। হাসপাতালের অনুমোদিত কর্মীরা আপনাকে নিতে আসছেন।';
+        default: return 'Please remain seated and wait for hospital staff assistance to transport you.';
+      }
+
+    case 'diagnostic_ready':
+      switch (lang) {
+        case 'hi': return 'आपकी नैदानिक सेवा तैयार है। कृपया नमूना संग्रह केंद्र पर आगे बढ़ें।';
+        case 'pa': return 'ਤੁਹਾਡੀ ਲੈਬ ਸੇਵਾ ਤਿਆਰ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਕਾਊਂਟਰ ਤੇ ਆਓ।';
+        case 'mr': return 'आपली निदान सेवा सज्ज आहे. कृपया नमुना तपासणी केंद्रात जा.';
+        case 'or': return 'ଆପଣଙ୍କ ଡାଇଗ୍ନୋଷ୍ଟିକ୍ ସେବା ପ୍ରସ୍ତୁତ। ଦୟାକରି କାଉଣ୍ଟରକୁ ଯାଆନ୍ତୁ।';
+        case 'te': return 'మీ నిర్ధారణ సేవ సిద్ధంగా ఉంది. దయచేసి శాంపిల్ సేకరణ డెస్క్‌కు వెళ్లండి.';
+        case 'bn': return 'আপনার ডায়াগনস্টিক পরিষেবা প্রস্তুত। অনুগ্রহ করে স্যাম্পল সংগ্রহ কেন্দ্রে যান।';
+        default: return 'Your diagnostic testing station is ready. Please proceed to the service counter.';
+      }
+
+    case 'results_ready':
+      switch (lang) {
+        case 'hi': return 'आपकी परीक्षण रिपोर्ट तैयार है। कृपया अपने डॉक्टर के पास जाएँ।';
+        case 'pa': return 'ਤੁਹਾਡੀ ਲੈਬ ਰਿਪੋਰਟ ਤਿਆਰ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਆਪਣੇ ਡਾਕਟਰ ਕੋਲ ਜਾਓ।';
+        case 'mr': return 'आपला चाचणी अहवाल तयार आहे. कृपया आपल्या डॉक्टरांकडे जा.';
+        case 'or': return 'ଆପଣଙ୍କ ଟେଷ୍ଟ ରିପୋର୍ଟ ପ୍ରସ୍ତୁତ। ଦୟାକରି ଡାକ୍ତରଙ୍କ ପାଖକୁ ଯାଆନ୍ତୁ।';
+        case 'te': return 'మీ పరీక్ష ఫలితాలు సిద్ధంగా ఉన్నాయి. దయచేసి మీ వైద్యుడిని సంప్రదించండి.';
+        case 'bn': return 'আপনার পরীক্ষার রিপোর্ট প্রস্তুত। অনুগ্রহ করে আপনার ডাক্তারের কাছে যান।';
+        default: return 'Your diagnostic results are verified and ready. Please return to your doctor.';
+      }
+
+    case 'wait_for_doctor':
+      switch (lang) {
+        case 'hi': return 'कृपया अपने डॉक्टर के निर्देशों की प्रतीक्षा करें।';
+        case 'pa': return 'ਕਿਰਪਾ ਕਰਕੇ ਆਪਣੇ ਡਾਕਟਰ ਦੀਆਂ ਹਦਾਇਤਾਂ ਦੀ ਉਡੀਕ ਕਰੋ।';
+        case 'mr': return 'कृपया आपल्या डॉक्टरांच्या सूचनांची वाट पहा.';
+        case 'or': return 'ଦୟାକରି ଆପଣଙ୍କ ଡାକ୍ତରଙ୍କ ନିର୍ଦ୍ଦେଶ ପାଇଁ ଅପେକ୍ଷା କରନ୍ତୁ।';
+        case 'te': return 'దయచేసి మీ వైద్యుడి తదుపరి సూచనల కోసం వేచి ఉండండి.';
+        case 'bn': return 'অনুগ্রহ করে আপনার ডাক্তারের পরবর্তী নির্দেশের জন্য অপেক্ষা করুন।';
+        default: return "Please wait for your consulting doctor's clinical review and instructions.";
+      }
+
     default:
       return buildSpokenInstructions(lang, params);
   }

@@ -33,7 +33,10 @@ import {
   Activity,
   History,
   CheckCircle,
-  ExternalLink
+  ExternalLink,
+  Flame,
+  Ambulance,
+  AlertTriangle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -68,9 +71,34 @@ export const DoctorPage: React.FC = () => {
 
   // Complete Consultation Modal State
   const [showCompleteModal, setShowCompleteModal] = useState(false);
-  const [nextActionType, setNextActionType] = useState<'LAB' | 'SPECIALIST' | 'PHARMACY' | 'FOLLOW_UP' | 'DISCHARGE'>('LAB');
+  const [nextActionType, setNextActionType] = useState<
+    | 'ROUTINE_DIAGNOSTIC'
+    | 'URGENT_DIAGNOSTIC'
+    | 'STAT_DIAGNOSTIC'
+    | 'EMERGENCY_TRANSFER'
+    | 'SPECIALIST'
+    | 'PHARMACY'
+    | 'FOLLOW_UP'
+    | 'DISCHARGE'
+    | 'LAB'
+  >('ROUTINE_DIAGNOSTIC');
+
   const [labService, setLabService] = useState('Complete Blood Count (CBC) & Dengue Serology');
+  const [diagnosticReason, setDiagnosticReason] = useState('Evaluation of acute clinical presentation & differential diagnosis');
+  const [diagnosticInstructions, setDiagnosticInstructions] = useState('Expedite processing. Transmit verified report immediately to consulting physician.');
+  const [assistanceRequired, setAssistanceRequired] = useState<'NONE' | 'WHEELCHAIR' | 'STRETCHER' | 'STAFF_ESCORT'>('NONE');
   const [requiresLabFollowUp, setRequiresLabFollowUp] = useState(true);
+  const [doctorConfirmation, setDoctorConfirmation] = useState(false);
+
+  // Emergency Department Transfer State
+  const [transferReason, setTransferReason] = useState('Acute cardiovascular instability / severe respiratory distress; emergency department trauma transfer.');
+  const [transportMode, setTransportMode] = useState<'STRETCHER_ESCORT' | 'WHEELCHAIR' | 'CRITICAL_CARE_PARAMEDIC'>('STRETCHER_ESCORT');
+  const [clinicalVitals, setClinicalVitals] = useState('BP 148/92, HR 112 bpm, SpO2 94% on room air');
+
+  // Diagnostic Report Review Modal State
+  const [selectedReport, setSelectedReport] = useState<any | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
+
   const [targetSpecialistId, setTargetSpecialistId] = useState('DOC-002');
   const [specialistUrgency, setSpecialistUrgency] = useState('URGENT');
   const [specialistReason, setSpecialistReason] = useState('Suspected cardiovascular complication; urgent specialist evaluation required.');
@@ -231,10 +259,20 @@ export const DoctorPage: React.FC = () => {
         nextAction: nextActionType,
       };
 
-      if (nextActionType === 'LAB') {
+      if (['ROUTINE_DIAGNOSTIC', 'URGENT_DIAGNOSTIC', 'STAT_DIAGNOSTIC', 'LAB'].includes(nextActionType)) {
         payload.requestedService = labService;
+        payload.clinicalReason = diagnosticReason;
+        payload.clinicalInstructions = diagnosticInstructions;
+        payload.diagnosticPriority = nextActionType === 'STAT_DIAGNOSTIC' ? 'STAT' : (nextActionType === 'URGENT_DIAGNOSTIC' ? 'URGENT' : 'ROUTINE');
+        payload.assistanceRequired = assistanceRequired;
         payload.requiresFollowUp = requiresLabFollowUp;
         payload.followUpDoctorId = selectedDoctorId;
+        payload.doctorConfirmation = true;
+      } else if (nextActionType === 'EMERGENCY_TRANSFER') {
+        payload.transferReason = transferReason;
+        payload.transportMode = transportMode;
+        payload.clinicalVitals = clinicalVitals;
+        payload.doctorConfirmation = true;
       } else if (nextActionType === 'SPECIALIST') {
         payload.targetDoctorId = targetSpecialistId;
         payload.referralNotes = specialistReason;
@@ -799,48 +837,145 @@ export const DoctorPage: React.FC = () => {
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {[
-                      { id: 'LAB', title: '1. Diagnostic Laboratory', desc: 'Blood, swab, imaging or pathological testing', icon: FlaskConical },
-                      { id: 'SPECIALIST', title: '2. Specialist Referral', desc: 'Transfer to another specialty physician', icon: Stethoscope },
-                      { id: 'PHARMACY', title: '3. Central Pharmacy', desc: 'Medication dispensing and prescription fill', icon: Pill },
-                      { id: 'FOLLOW_UP', title: '4. Follow-Up Consultation', desc: 'Schedule return review with this doctor', icon: RotateCcw },
-                      { id: 'DISCHARGE', title: '5. Complete Hospital Visit', desc: 'Discharge patient with home care advice', icon: CheckCircle },
+                      { id: 'ROUTINE_DIAGNOSTIC', title: '1. Routine Diagnostic', desc: 'Standard lab/pathology processing', badge: 'ROUTINE', icon: FlaskConical },
+                      { id: 'URGENT_DIAGNOSTIC', title: '2. Urgent Diagnostic', desc: 'Expedited processing priority', badge: 'URGENT', icon: AlertTriangle },
+                      { id: 'STAT_DIAGNOSTIC', title: '3. Emergency STAT Lab', desc: 'Highest priority diagnostic order', badge: 'STAT', icon: Flame },
+                      { id: 'EMERGENCY_TRANSFER', title: '4. ED Trauma Transfer', desc: 'Dedicated Emergency pathway', badge: 'EMERGENCY', icon: Ambulance },
+                      { id: 'SPECIALIST', title: '5. Specialist Referral', desc: 'Transfer to specialty physician', badge: 'OPD', icon: Stethoscope },
+                      { id: 'PHARMACY', title: '6. Central Pharmacy', desc: 'Medication dispensing & fill', badge: 'RX', icon: Pill },
+                      { id: 'FOLLOW_UP', title: '7. Follow-Up Review', desc: 'Schedule return review with me', badge: 'ROUND 2', icon: RotateCcw },
+                      { id: 'DISCHARGE', title: '8. Complete Visit', desc: 'Discharge with home care advice', badge: 'EXIT', icon: CheckCircle },
                     ].map((opt) => (
                       <div
                         key={opt.id}
                         onClick={() => setNextActionType(opt.id as any)}
-                        className={`p-3 rounded-xl border cursor-pointer transition-all ${
+                        className={`p-2.5 rounded-xl border cursor-pointer transition-all ${
                           nextActionType === opt.id
-                            ? 'border-clinical-blue bg-blue-50/50 shadow-xs'
+                            ? opt.id === 'STAT_DIAGNOSTIC' || opt.id === 'EMERGENCY_TRANSFER'
+                              ? 'border-red-500 bg-red-50/60 shadow-xs ring-1 ring-red-400'
+                              : 'border-clinical-blue bg-blue-50/50 shadow-xs ring-1 ring-clinical-blue'
                             : 'border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex items-center gap-2 font-bold text-slate-800">
-                          <opt.icon className={`w-4 h-4 ${nextActionType === opt.id ? 'text-clinical-blue' : 'text-slate-400'}`} />
-                          <span>{opt.title}</span>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5 font-bold text-slate-800 text-xs">
+                            <opt.icon className={`w-3.5 h-3.5 ${
+                              opt.id === 'STAT_DIAGNOSTIC' || opt.id === 'EMERGENCY_TRANSFER'
+                                ? 'text-clinical-critical'
+                                : nextActionType === opt.id ? 'text-clinical-blue' : 'text-slate-400'
+                            }`} />
+                            <span>{opt.title}</span>
+                          </div>
+                          <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                            opt.badge === 'STAT' || opt.badge === 'EMERGENCY'
+                              ? 'bg-red-100 text-red-800'
+                              : opt.badge === 'URGENT' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {opt.badge}
+                          </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1">{opt.desc}</p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">{opt.desc}</p>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 {/* Sub-form based on selection */}
-                {nextActionType === 'LAB' && (
-                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                {['ROUTINE_DIAGNOSTIC', 'URGENT_DIAGNOSTIC', 'STAT_DIAGNOSTIC', 'LAB'].includes(nextActionType) && (
+                  <div className={`p-3.5 rounded-xl border space-y-3 ${
+                    nextActionType === 'STAT_DIAGNOSTIC'
+                      ? 'bg-red-50/40 border-red-200'
+                      : nextActionType === 'URGENT_DIAGNOSTIC' ? 'bg-amber-50/40 border-amber-200' : 'bg-slate-50 border-slate-200'
+                  }`}>
+                    <div className="flex items-center justify-between pb-1 border-b border-slate-200">
+                      <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                        <FlaskConical className="w-4 h-4 text-clinical-blue" />
+                        <span>Diagnostic Laboratory Order ({
+                          nextActionType === 'STAT_DIAGNOSTIC' ? 'STAT Priority' : (nextActionType === 'URGENT_DIAGNOSTIC' ? 'Urgent Priority' : 'Routine Priority')
+                        })</span>
+                      </span>
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                        Lab Capacity: Phlebotomy Core 1-3 Ready
+                      </span>
+                    </div>
+
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
-                        Requested Diagnostic Test(s) *
+                        Requested Diagnostic Test / Service *
                       </label>
                       <input
                         type="text"
                         value={labService}
                         onChange={(e) => setLabService(e.target.value)}
-                        placeholder="e.g. Complete Blood Count (CBC) & Dengue Serology"
-                        className="w-full p-2 bg-white border border-slate-300 rounded-lg"
+                        placeholder="e.g. Cardiac Troponin-I STAT, ABG & Electrolytes"
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
                         required
                       />
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {[
+                          'Cardiac Troponin-I (STAT)',
+                          'Arterial Blood Gas & Lytes (STAT)',
+                          'Complete Blood Count & Dengue NS1',
+                          'Renal Function & Creatinine',
+                          'Liver Function Panel',
+                          'Chest X-Ray (Imaging)',
+                        ].map((test) => (
+                          <button
+                            key={test}
+                            type="button"
+                            onClick={() => setLabService(test)}
+                            className="text-[10px] px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded transition-colors"
+                          >
+                            + {test}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Authorized Clinical Reason *
+                        </label>
+                        <input
+                          type="text"
+                          value={diagnosticReason}
+                          onChange={(e) => setDiagnosticReason(e.target.value)}
+                          placeholder="e.g. Acute severe chest pain, diaphoresis"
+                          className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Transport & Assistance Requirement
+                        </label>
+                        <select
+                          value={assistanceRequired}
+                          onChange={(e) => setAssistanceRequired(e.target.value as any)}
+                          className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-medium"
+                        >
+                          <option value="NONE">None (Walking Independently)</option>
+                          <option value="WHEELCHAIR">Wheelchair Escort Requested</option>
+                          <option value="STRETCHER">Stretcher Transport Required</option>
+                          <option value="STAFF_ESCORT">Hospital Staff Nurse Escort</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Clinical Directives & Instructions for Laboratory Staff
+                      </label>
+                      <input
+                        type="text"
+                        value={diagnosticInstructions}
+                        onChange={(e) => setDiagnosticInstructions(e.target.value)}
+                        placeholder="e.g. Immediately notify Dr. Mehta upon completion of analyzer run."
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
                       <input
                         type="checkbox"
                         id="labFu"
@@ -848,9 +983,67 @@ export const DoctorPage: React.FC = () => {
                         onChange={(e) => setRequiresLabFollowUp(e.target.checked)}
                         className="rounded text-clinical-blue"
                       />
-                      <label htmlFor="labFu" className="text-slate-700 font-medium">
-                        Patient must return to my desk for follow-up once test results are ready
+                      <label htmlFor="labFu" className="text-slate-700 font-medium text-xs">
+                        Patient must automatically return to my queue for Round 2 review when results are ready
                       </label>
+                    </div>
+                  </div>
+                )}
+
+                {/* Emergency Department Transfer Pathway */}
+                {nextActionType === 'EMERGENCY_TRANSFER' && (
+                  <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl space-y-3 text-red-950">
+                    <div className="flex items-center gap-2 pb-1 border-b border-red-200">
+                      <Ambulance className="w-5 h-5 text-clinical-critical" />
+                      <div>
+                        <h4 className="font-bold text-xs uppercase tracking-wide text-red-900">
+                          Dedicated Emergency Department Pathway
+                        </h4>
+                        <p className="text-[10px] text-red-800">
+                          Bypasses all outpatient queues. Coordinates direct transfer to Ground Floor Emergency Trauma Bay.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-xs mb-1">
+                        Transfer Indication & Primary Clinical Diagnosis *
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={transferReason}
+                        onChange={(e) => setTransferReason(e.target.value)}
+                        className="w-full p-2 bg-white border border-red-300 rounded-lg text-xs text-slate-900"
+                        placeholder="Clinical rationale for emergency department transfer..."
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-semibold text-xs mb-1">
+                          Current Patient Vitals
+                        </label>
+                        <input
+                          type="text"
+                          value={clinicalVitals}
+                          onChange={(e) => setClinicalVitals(e.target.value)}
+                          className="w-full p-2 bg-white border border-red-300 rounded-lg text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-xs mb-1">
+                          Transfer Transport Mode
+                        </label>
+                        <select
+                          value={transportMode}
+                          onChange={(e) => setTransportMode(e.target.value as any)}
+                          className="w-full p-2 bg-white border border-red-300 rounded-lg text-xs font-medium text-slate-900"
+                        >
+                          <option value="STRETCHER_ESCORT">Stretcher Transport (Staff Escort)</option>
+                          <option value="CRITICAL_CARE_PARAMEDIC">Critical Care Paramedic Escort</option>
+                          <option value="WHEELCHAIR">Wheelchair Transport</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -958,9 +1151,22 @@ export const DoctorPage: React.FC = () => {
                     <div>Room: <strong className="text-slate-800">{currentDoctor.roomNumber}</strong></div>
                     <div>Action Authorized: <strong className="text-clinical-blue">{nextActionType}</strong></div>
                   </div>
-                  {nextActionType === 'LAB' && (
-                    <div className="text-slate-700 pt-2 border-t border-slate-200">
-                      Destination: <strong>Diagnostic Laboratory (1st Floor)</strong> — Test: <strong>{labService}</strong>
+                  {['ROUTINE_DIAGNOSTIC', 'URGENT_DIAGNOSTIC', 'STAT_DIAGNOSTIC', 'LAB'].includes(nextActionType) && (
+                    <div className="text-slate-700 pt-2 border-t border-slate-200 space-y-1">
+                      <div>Destination: <strong>Diagnostic Laboratory (1st Floor)</strong> — Test: <strong>{labService}</strong></div>
+                      <div>Priority: <strong className={nextActionType === 'STAT_DIAGNOSTIC' ? 'text-clinical-critical' : 'text-slate-800'}>
+                        {nextActionType === 'STAT_DIAGNOSTIC' ? 'STAT (Highest Priority)' : (nextActionType === 'URGENT_DIAGNOSTIC' ? 'URGENT' : 'ROUTINE')}
+                      </strong></div>
+                      {assistanceRequired !== 'NONE' && (
+                        <div>Assisted Transport: <strong className="text-purple-700">{assistanceRequired}</strong></div>
+                      )}
+                    </div>
+                  )}
+                  {nextActionType === 'EMERGENCY_TRANSFER' && (
+                    <div className="text-red-900 pt-2 border-t border-red-200 space-y-1">
+                      <div>Destination: <strong>Emergency Department (Ground Floor Trauma Bay)</strong></div>
+                      <div>Transfer Reason: <strong>{transferReason}</strong></div>
+                      <div>Transport Mode: <strong>{transportMode}</strong></div>
                     </div>
                   )}
                   {nextActionType === 'SPECIALIST' && (

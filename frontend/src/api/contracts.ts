@@ -106,18 +106,70 @@ export interface PatientPortalData {
   notifications: NotificationItem[];
 }
 
+export type ConsultationNextAction =
+  | 'ROUTINE_DIAGNOSTIC'
+  | 'URGENT_DIAGNOSTIC'
+  | 'STAT_DIAGNOSTIC'
+  | 'EMERGENCY_TRANSFER'
+  | 'SPECIALIST'
+  | 'PHARMACY'
+  | 'FOLLOW_UP'
+  | 'DISCHARGE'
+  | 'LAB'
+  | 'EMERGENCY_DIAGNOSTIC';
+
+export type DiagnosticPriority = 'ROUTINE' | 'URGENT' | 'STAT';
+
+export interface DiagnosticReferralItem {
+  id: string;
+  visitId: string;
+  patientId: string;
+  patientName: string;
+  patientAge: number;
+  patientGender: string;
+  referringDoctorId?: string;
+  referringDoctorName: string;
+  followUpDoctorId?: string;
+  followUpDoctorName?: string;
+  departmentId: string;
+  departmentName: string;
+  requestedService: string;
+  clinicalReason?: string;
+  clinicalInstructions?: string;
+  priority: DiagnosticPriority;
+  assistanceRequired: 'NONE' | 'WHEELCHAIR' | 'STRETCHER' | 'STAFF_ESCORT';
+  status: 'REQUESTED' | 'ACKNOWLEDGED' | 'IN_SERVICE' | 'SAMPLE_COLLECTED' | 'PROCESSING' | 'RESULTS_READY' | 'DOCTOR_REVIEW_PENDING' | 'REVIEWED';
+  token: string;
+  referredAt: string;
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  sampleCollectedAt?: string;
+  resultsReadyAt?: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  resultsSummary?: string;
+}
+
 export interface CompleteConsultationPayload {
   visitId: string;
   clinicalNotes: string;
-  nextAction?: 'LAB' | 'SPECIALIST' | 'PHARMACY' | 'FOLLOW_UP' | 'DISCHARGE';
+  nextAction?: ConsultationNextAction;
+  diagnosticPriority?: DiagnosticPriority;
   referralDepartmentId?: string;
   requestedService?: string;
+  clinicalReason?: string;
+  clinicalInstructions?: string;
+  assistanceRequired?: 'NONE' | 'WHEELCHAIR' | 'STRETCHER' | 'STAFF_ESCORT';
+  transportMode?: string;
+  transferReason?: string;
+  clinicalVitals?: string;
   requiresFollowUp?: boolean;
   followUpDoctorId?: string;
   targetDoctorId?: string;
   referralNotes?: string;
   prescription?: string;
   priority?: string;
+  doctorConfirmation?: boolean;
 }
 
 export interface FlowCareApiService {
@@ -139,10 +191,37 @@ export interface FlowCareApiService {
   // Doctor Workflow
   completeConsultation(payload: CompleteConsultationPayload): Promise<{ success: boolean; nextToken?: string }>;
 
-  // Laboratory Workflow
+  // Laboratory & Priority Diagnostic Workflow
+  getLaboratoryWorkstation(): Promise<{
+    referrals: DiagnosticReferralItem[];
+    statRequests: DiagnosticReferralItem[];
+    urgentRequests: DiagnosticReferralItem[];
+    routineRequests: DiagnosticReferralItem[];
+    awaitingAcknowledgement: DiagnosticReferralItem[];
+    inService: DiagnosticReferralItem[];
+    resultsPending: DiagnosticReferralItem[];
+    resultsReady: DiagnosticReferralItem[];
+    counters: ServiceCounter[];
+    metrics: {
+      totalStatCount: number;
+      unacknowledgedStatCount: number;
+      urgentCount: number;
+      routineCount: number;
+      activeProceduresCount: number;
+      resultsReadyCount: number;
+      avgAcknowledgementSeconds: number;
+    };
+  }>;
+  acknowledgeLaboratoryReferral(referralId: string, staffName?: string): Promise<{ success: boolean; status: string; acknowledgedAt: string }>;
+  startLaboratoryProcedure(referralId: string, staffName?: string): Promise<{ success: boolean; status: string }>;
+  reviewDiagnosticResults(referralId: string, doctorName?: string): Promise<{ success: boolean; status: string; reviewedAt: string }>;
   laboratoryCheckIn(visitId: string): Promise<QueueEntry>;
   markSampleCollected(visitId: string): Promise<{ success: boolean; status: string }>;
-  markResultsReady(visitId: string): Promise<{ success: boolean; status: string }>;
+  markResultsReady(visitId: string, resultsSummary?: string): Promise<{ success: boolean; status: string; followUpDoctor?: string; roomNumber?: string }>;
+
+  // Emergency Department Transfers
+  getEmergencyTransfers(): Promise<any[]>;
+  acknowledgeEmergencyTransfer(transferId: string, staffName?: string): Promise<{ success: boolean; status: string }>;
 
   // Pharmacy Workflow
   pharmacyDispense(visitId: string, completeVisit?: boolean): Promise<{ success: boolean; visitCompleted: boolean }>;

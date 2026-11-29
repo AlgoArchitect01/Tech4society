@@ -557,6 +557,21 @@ export const PatientPortalPage: React.FC = () => {
           <p className="mt-2 text-xs text-clinical-navy bg-clinical-white/80 p-2.5 rounded-lg border border-teal-100">
             {portalData.nextDestination.instructions}
           </p>
+
+          {(portalData.nextDestination.instructions?.toLowerCase().includes('remain seated') ||
+            portalData.nextDestination.instructions?.toLowerCase().includes('assisted') ||
+            portalData.nextDestination.instructions?.toLowerCase().includes('stretcher') ||
+            portalData.nextDestination.instructions?.toLowerCase().includes('wheelchair')) && (
+            <div className="mt-3 p-3 bg-purple-100/80 border border-purple-300 rounded-lg text-purple-950 flex items-start gap-2.5">
+              <HandHelping className="w-4 h-4 text-purple-700 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block text-xs text-purple-900">Hospital Staff Escort Assigned</strong>
+                <span className="text-[11px] text-purple-800">
+                  Please remain seated in the clinical clinic. Authorized transport staff is en route with mobility assistance. Do not navigate alone.
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

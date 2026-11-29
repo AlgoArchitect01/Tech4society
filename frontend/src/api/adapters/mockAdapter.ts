@@ -709,7 +709,50 @@ class MockFlowCareApi implements FlowCareApiService {
     return { success: true, status: 'SAMPLE_COLLECTED' };
   }
 
-  async markResultsReady(visitId: string): Promise<{ success: boolean; status: string }> {
+  async getLaboratoryWorkstation(): Promise<any> {
+    return {
+      referrals: [],
+      statRequests: [],
+      urgentRequests: [],
+      routineRequests: [],
+      awaitingAcknowledgement: [],
+      inService: [],
+      resultsPending: [],
+      resultsReady: [],
+      counters: await this.getServiceCounters('DEP-LAB'),
+      metrics: {
+        totalStatCount: 0,
+        unacknowledgedStatCount: 0,
+        urgentCount: 0,
+        routineCount: 0,
+        activeProceduresCount: 1,
+        resultsReadyCount: 0,
+        avgAcknowledgementSeconds: 32.5,
+      },
+    };
+  }
+
+  async acknowledgeLaboratoryReferral(referralId: string, staffName?: string): Promise<{ success: boolean; status: string; acknowledgedAt: string }> {
+    return { success: true, status: 'ACKNOWLEDGED', acknowledgedAt: new Date().toISOString() };
+  }
+
+  async startLaboratoryProcedure(referralId: string, staffName?: string): Promise<{ success: boolean; status: string }> {
+    return { success: true, status: 'IN_SERVICE' };
+  }
+
+  async reviewDiagnosticResults(referralId: string, doctorName?: string): Promise<{ success: boolean; status: string; reviewedAt: string }> {
+    return { success: true, status: 'REVIEWED', reviewedAt: new Date().toISOString() };
+  }
+
+  async getEmergencyTransfers(): Promise<any[]> {
+    return [];
+  }
+
+  async acknowledgeEmergencyTransfer(transferId: string, staffName?: string): Promise<{ success: boolean; status: string }> {
+    return { success: true, status: 'ACKNOWLEDGED' };
+  }
+
+  async markResultsReady(visitId: string, resultsSummary?: string): Promise<{ success: boolean; status: string; followUpDoctor?: string; roomNumber?: string }> {
     const labStage = this.portalState.journeyTimeline.find((j) => j.id === 'JRN-03');
     if (labStage) {
       labStage.status = 'COMPLETED';

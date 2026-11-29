@@ -24,7 +24,9 @@ import {
   Sparkles,
   Filter,
   Search,
-  ExternalLink
+  ExternalLink,
+  Flame,
+  Ambulance
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -240,6 +242,37 @@ export const AdminDashboardPage: React.FC = () => {
               subtext="Requiring attention"
               icon={AlertTriangle}
               className={kpis?.congestedDepartmentsCount ? 'border-amber-300' : ''}
+            />
+          </div>
+
+          {/* Doctor-Authorized STAT Diagnostics & Emergency Department Workload */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <MetricCard
+              title="STAT Emergency Orders"
+              value={kpis?.statReferralsCount ?? 0}
+              subtext="Highest priority diagnostic panels"
+              icon={Flame}
+              className={(kpis?.statReferralsCount || 0) > 0 ? 'border-red-400 bg-red-50/20' : ''}
+            />
+            <MetricCard
+              title="Urgent Diagnostic Orders"
+              value={kpis?.urgentReferralsCount ?? 0}
+              subtext="Expedited turnaround required"
+              icon={AlertTriangle}
+            />
+            <MetricCard
+              title="Pending Acknowledgement"
+              value={kpis?.unacknowledgedDiagnosticsCount ?? 0}
+              subtext="Awaiting laboratory staff ack"
+              icon={Clock}
+              className={(kpis?.unacknowledgedDiagnosticsCount || 0) > 0 ? 'border-amber-300' : ''}
+            />
+            <MetricCard
+              title="ED Bay Transfers"
+              value={kpis?.emergencyTransfersCount ?? 0}
+              subtext="Dedicated emergency trauma pathway"
+              icon={Ambulance}
+              className={(kpis?.emergencyTransfersCount || 0) > 0 ? 'border-red-400 bg-red-50/20' : ''}
             />
           </div>
 

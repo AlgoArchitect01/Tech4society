@@ -640,3 +640,146 @@ class FlowCareCorePlatformTests(TestCase):
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
+
+    def test_doctor_stat_diagnostic_referral_and_lab_handshake_lifecycle(self):
+        """Verify doctor-authorized STAT emergency diagnostic lifecycle: Referral -> Ack -> In-Service -> Results -> Doctor Round 2 -> Review."""
+        from hospital.models import DiagnosticReferral
+
+        # Register patient with Doctor Mehta
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Sunil Gavaskar',
+            'age': 62,
+            'gender': 'MALE',
+            'visitReason': 'Acute chest pressure and shortness of breath',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'URGENT'
+        }, format='json')
+        visit_id = reg.json()['visitId']
+        q_id = reg.json()['queueId']
+
+        # Start consultation
+        self.client.post(f'/api/v1/queues/{q_id}/call/')
+        self.client.post(f'/api/v1/queues/{q_id}/start/')
+
+        # 1. Doctor orders STAT diagnostic referral
+        res_comp = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'STAT_DIAGNOSTIC',
+            'requestedService': 'Cardiac Troponin-I & ABG (STAT)',
+            'clinicalReason': 'Acute chest pain radiating to left arm with diaphoresis',
+            'clinicalInstructions': 'Immediate stat phlebotomy; notify Dr. Mehta on completion',
+            'assistanceRequired': 'WHEELCHAIR',
+            'requiresFollowUp': True,
+        }, format='json')
+        self.assertEqual(res_comp.status_code, status.HTTP_200_OK)
+        c_data = res_comp.json()
+        self.assertTrue(c_data['success'])
+        self.assertEqual(c_data['diagnosticPriority'], 'STAT')
+        self.assertIn('STAT-LAB-', c_data['nextToken'])
+
+        # Verify persistent DiagnosticReferral
+        ref = DiagnosticReferral.objects.filter(visit_id=visit_id).first()
+        self.assertIsNotNone(ref)
+        self.assertEqual(ref.priority, 'STAT')
+        self.assertEqual(ref.status, 'REQUESTED')
+        self.assertEqual(ref.assistance_required, 'WHEELCHAIR')
+
+        # 2. Laboratory workstation displays STAT referral
+        res_lab = self.client.get('/api/v1/laboratory/workstation/')
+        self.assertEqual(res_lab.status_code, status.HTTP_200_OK)
+        lab_json = res_lab.json()
+        self.assertTrue(any(r['id'] == ref.id for r in lab_json['statRequests']))
+        self.assertTrue(any(r['id'] == ref.id for r in lab_json['awaitingAcknowledgement']))
+
+        # 3. Laboratory staff acknowledges STAT referral
+        res_ack = self.client.post(f'/api/v1/laboratory/referrals/{ref.id}/acknowledge/', {
+            'staffName': 'Arun Nair (Senior Phlebotomist)'
+        }, format='json')
+        self.assertEqual(res_ack.status_code, status.HTTP_200_OK)
+        ref.refresh_from_db()
+        self.assertEqual(ref.status, 'ACKNOWLEDGED')
+        self.assertIsNotNone(ref.acknowledged_at)
+        self.assertEqual(ref.acknowledged_by, 'Arun Nair (Senior Phlebotomist)')
+
+        # 4. Laboratory starts procedure
+        res_start = self.client.post(f'/api/v1/laboratory/referrals/{ref.id}/start-service/', format='json')
+        self.assertEqual(res_start.status_code, status.HTTP_200_OK)
+        ref.refresh_from_db()
+        self.assertEqual(ref.status, 'IN_SERVICE')
+
+        # 5. Laboratory completes sample collection
+        res_sample = self.client.post(f'/api/v1/diagnostics/{visit_id}/sample-collected/', format='json')
+        self.assertEqual(res_sample.status_code, status.HTTP_200_OK)
+
+        # 6. Laboratory publishes verified results -> automatically schedules Doctor Round 2 follow-up!
+        res_ready = self.client.post(f'/api/v1/diagnostics/{visit_id}/results-ready/', {
+            'resultsSummary': 'Cardiac Troponin-I: 0.85 ng/mL (ELEVATED - Positive for NSTEMI/Infarction)'
+        }, format='json')
+        self.assertEqual(res_ready.status_code, status.HTTP_200_OK)
+        ref.refresh_from_db()
+        self.assertEqual(ref.status, 'RESULTS_READY')
+        self.assertIn('ELEVATED', ref.results_summary)
+
+        # Verify Round 2 follow-up queue entry exists in Dr. Mehta's queue
+        q_doc = self.client.get(f'/api/v1/doctors/{self.doc_gm.id}/queue/')
+        self.assertEqual(q_doc.status_code, status.HTTP_200_OK)
+        doc_json = q_doc.json()
+        self.assertTrue(any(p['visitId'] == visit_id for p in doc_json['followUpPatients']))
+
+        # 7. Doctor reviews diagnostic results
+        res_review = self.client.post(f'/api/v1/doctor/referrals/{ref.id}/review/', {
+            'doctorName': 'Dr. Ramesh Mehta'
+        }, format='json')
+        self.assertEqual(res_review.status_code, status.HTTP_200_OK)
+        ref.refresh_from_db()
+        self.assertEqual(ref.status, 'REVIEWED')
+        self.assertEqual(ref.reviewed_by, 'Dr. Ramesh Mehta')
+
+    def test_emergency_department_transfer_pathway(self):
+        """Verify dedicated Emergency Department transfer activates emergency pathway and records transfer."""
+        from hospital.models import EmergencyTransfer
+
+        # Register patient
+        reg = self.client.post('/api/v1/visits/register/', {
+            'fullName': 'Kapil Dev',
+            'age': 65,
+            'gender': 'MALE',
+            'visitReason': 'Acute cardiac shock and severe syncope',
+            'departmentId': 'DEP-GM',
+            'assignedDoctorId': 'DOC-001',
+            'priority': 'EMERGENCY'
+        }, format='json')
+        visit_id = reg.json()['visitId']
+        q_id = reg.json()['queueId']
+
+        # Start consultation
+        self.client.post(f'/api/v1/queues/{q_id}/call/')
+        self.client.post(f'/api/v1/queues/{q_id}/start/')
+
+        res_ed = self.client.post(f'/api/v1/doctor/consultations/{visit_id}/complete/', {
+            'nextAction': 'EMERGENCY_TRANSFER',
+            'transferReason': 'Acute hemodynamic collapse; urgent trauma bay resuscitation required',
+            'transportMode': 'STRETCHER_ESCORT',
+            'clinicalVitals': 'BP 80/50, HR 135 bpm, SpO2 88%'
+        }, format='json')
+        self.assertEqual(res_ed.status_code, status.HTTP_200_OK)
+        
+        # Verify EmergencyTransfer model record
+        transfer = EmergencyTransfer.objects.filter(visit_id=visit_id).first()
+        self.assertIsNotNone(transfer)
+        self.assertEqual(transfer.status, 'TRANSFER_INITIATED')
+        self.assertEqual(transfer.transport_mode, 'STRETCHER_ESCORT')
+
+        # Verify emergency transfer list endpoint
+        res_list = self.client.get('/api/v1/emergency/transfers/')
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(t['id'] == transfer.id for t in res_list.json()))
+
+        # Verify receiving emergency staff acknowledgement
+        res_ack = self.client.post(f'/api/v1/emergency/transfers/{transfer.id}/acknowledge/', {
+            'staffName': 'Dr. Alok Verma (Trauma Lead)'
+        }, format='json')
+        self.assertEqual(res_ack.status_code, status.HTTP_200_OK)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, 'ACKNOWLEDGED')
+        self.assertEqual(transfer.acknowledged_by, 'Dr. Alok Verma (Trauma Lead)')

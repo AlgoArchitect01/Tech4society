@@ -261,3 +261,52 @@ class CaregiverAccess(models.Model):
 
     def __str__(self):
         return f"{self.caregiver_name} ({self.relationship}) -> {self.visit.id}"
+
+class DiagnosticReferral(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='diagnostic_referrals')
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE)
+    referring_doctor = models.ForeignKey(Doctor, on_delete=models.SET_NULL, null=True, blank=True, related_name='ordered_diagnostics')
+    follow_up_doctor = models.ForeignKey(Doctor, on_delete=models.SET_NULL, null=True, blank=True, related_name='follow_up_diagnostics')
+    assigned_department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='diagnostic_referrals')
+    requested_service = models.CharField(max_length=256)
+    clinical_reason = models.TextField(blank=True, null=True)
+    clinical_instructions = models.TextField(blank=True, null=True)
+    priority = models.CharField(max_length=16, default='ROUTINE') # ROUTINE, URGENT, STAT
+    assistance_required = models.CharField(max_length=32, default='NONE') # NONE, WHEELCHAIR, STRETCHER, STAFF_ESCORT
+    status = models.CharField(max_length=32, default='REQUESTED') # REQUESTED, ACKNOWLEDGED, WAITING, IN_SERVICE, SAMPLE_COLLECTED, PROCESSING, RESULTS_READY, DOCTOR_REVIEW_PENDING, REVIEWED
+    token = models.CharField(max_length=32)
+    referred_at = models.DateTimeField(auto_now_add=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.CharField(max_length=128, blank=True, null=True)
+    sample_collected_at = models.DateTimeField(null=True, blank=True)
+    results_ready_at = models.DateTimeField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.CharField(max_length=128, blank=True, null=True)
+    results_summary = models.TextField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-referred_at']
+
+    def __str__(self):
+        return f"[{self.priority}] {self.token}: {self.requested_service} ({self.status})"
+
+class EmergencyTransfer(models.Model):
+    id = models.CharField(max_length=64, primary_key=True, default=uuid.uuid4)
+    visit = models.ForeignKey(Visit, on_delete=models.CASCADE, related_name='emergency_transfers')
+    patient = models.ForeignKey(Patient, on_delete=models.CASCADE)
+    referring_doctor = models.ForeignKey(Doctor, on_delete=models.SET_NULL, null=True, blank=True)
+    transfer_reason = models.TextField()
+    clinical_vitals_summary = models.CharField(max_length=256, blank=True, null=True)
+    transport_mode = models.CharField(max_length=64, default='STRETCHER_ESCORT') # WHEELCHAIR, STRETCHER_ESCORT, CRITICAL_CARE_PARAMEDIC
+    status = models.CharField(max_length=32, default='TRANSFER_INITIATED') # TRANSFER_INITIATED, ACKNOWLEDGED, ADMITTED_ED
+    initiated_at = models.DateTimeField(auto_now_add=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.CharField(max_length=128, blank=True, null=True)
+
+    class Meta:
+        ordering = ['-initiated_at']
+
+    def __str__(self):
+        return f"ED Transfer: {self.patient.full_name} ({self.status})"
+

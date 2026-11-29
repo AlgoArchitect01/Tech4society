@@ -75,6 +75,36 @@ export class RealFlowCareApi implements FlowCareApiService {
     return res.data;
   }
 
+  async getLaboratoryWorkstation(): Promise<any> {
+    const res = await apiClient.get('/laboratory/workstation/');
+    return res.data;
+  }
+
+  async acknowledgeLaboratoryReferral(referralId: string, staffName?: string): Promise<{ success: boolean; status: string; acknowledgedAt: string }> {
+    const res = await apiClient.post(`/laboratory/referrals/${referralId}/acknowledge/`, { staffName });
+    return res.data;
+  }
+
+  async startLaboratoryProcedure(referralId: string, staffName?: string): Promise<{ success: boolean; status: string }> {
+    const res = await apiClient.post(`/laboratory/referrals/${referralId}/start-service/`, { staffName });
+    return res.data;
+  }
+
+  async reviewDiagnosticResults(referralId: string, doctorName?: string): Promise<{ success: boolean; status: string; reviewedAt: string }> {
+    const res = await apiClient.post(`/doctor/referrals/${referralId}/review/`, { doctorName });
+    return res.data;
+  }
+
+  async getEmergencyTransfers(): Promise<any[]> {
+    const res = await apiClient.get('/emergency/transfers/');
+    return res.data;
+  }
+
+  async acknowledgeEmergencyTransfer(transferId: string, staffName?: string): Promise<{ success: boolean; status: string }> {
+    const res = await apiClient.post(`/emergency/transfers/${transferId}/acknowledge/`, { staffName });
+    return res.data;
+  }
+
   async laboratoryCheckIn(visitId: string): Promise<QueueEntry> {
     const res = await apiClient.post('/laboratory/check-in/', { visit_id: visitId });
     return res.data;
@@ -85,8 +115,8 @@ export class RealFlowCareApi implements FlowCareApiService {
     return res.data;
   }
 
-  async markResultsReady(visitId: string): Promise<{ success: boolean; status: string }> {
-    const res = await apiClient.post(`/diagnostics/${visitId}/results-ready/`);
+  async markResultsReady(visitId: string, resultsSummary?: string): Promise<{ success: boolean; status: string; followUpDoctor?: string; roomNumber?: string }> {
+    const res = await apiClient.post(`/diagnostics/${visitId}/results-ready/`, { resultsSummary });
     return res.data;
   }
 
